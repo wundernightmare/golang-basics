@@ -1,12 +1,6 @@
-// Package credential is the worked example of a tiercache value: a small
-// record of string identifiers stored as protobuf (credential.proto).
-//
-// The codec is hand-written on protowire — the wire-level half of
-// google.golang.org/protobuf — rather than generated: three string fields
-// need no reflection, Append writes straight into the cache's buffer without
-// allocating, and Decode allocates exactly the strings it returns. A larger
-// or evolving schema is better served by generated code behind the same
-// tiercache.Codec interface.
+// Package credential demonstrates a protobuf tiercache.Codec for three strings.
+// Hand-written protowire avoids reflection and unnecessary allocations; larger
+// schemas should use generated code.
 package credential
 
 import (

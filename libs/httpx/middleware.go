@@ -55,11 +55,8 @@ func infoFrom(ctx context.Context) *reqInfo {
 	return i
 }
 
-// status returns the response status as the client saw it: what was written,
-// 200 when the handler returned without writing (net/http's behaviour), 499
-// when the connection was aborted, or when nothing was written because the
-// client had already gone (ctx, the request's context, cancelled — net/http
-// cancels it when the connection closes).
+// status returns the written status, 200 if none was written, or 499 when the
+// client disconnected or the request context ended first.
 func (i *reqInfo) status(ctx context.Context) int {
 	switch {
 	case i == nil:
@@ -156,19 +153,9 @@ func (w *responseWriter) Flush() {
 
 func (w *responseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// entry is the first middleware of the chain NewServer builds (only the
-// optional flightTrigger wraps it): it settles the request id, wraps the
-// writer, attributes the client address, applies the per-request deadline
-// and puts all of it on the context before tracing, logging or the handler
-// run, so every one of them sees the same facts.
-//
-// Why a request id when there is a trace id: tracing is opt-in here (and
-// sampled where it is on), so trace_id is absent exactly when someone needs
-// to tie a client's "it failed" to a log line. The request id is 100% present,
-// costs eight random bytes, and travels in the response header and in every
-// log record and problem+json body of the request. An inbound X-Request-Id
-// is honoured only from a trusted proxy: the public internet does not get to
-// choose how its requests are correlated.
+// entry establishes request ID, client address, response writer, and deadline
+// before tracing and logging. Request IDs remain available without sampled
+// traces. Incoming IDs are trusted only from configured proxies.
 func (s *Server) entry(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		wrapped := &responseWriter{ResponseWriter: w}
@@ -211,12 +198,9 @@ func (s *Server) entry(next http.Handler) http.Handler {
 // meet would only turn its own requests into 5xx on the server's dashboards.
 const RequestTimeoutHeader = "X-Request-Timeout-Ms"
 
-// requestBudget is the deadline of one request: the configured timeout (≤ 0 =
-// none), shortened by a valid X-Request-Timeout-Ms but not below floor. On a
-// server without a configured timeout the header alone sets the deadline
-// (again not below floor): a caller may always ask for less time. A value
-// that is not 1 to 9 decimal digits, or is zero, is ignored, as if it were
-// absent.
+// requestBudget shortens the configured timeout by a valid header without
+// crossing floor. The header works even without a configured timeout; malformed
+// and zero values are ignored.
 func requestBudget(configured, floor time.Duration, header string) time.Duration {
 	if header == "" || len(header) > 9 || strings.Trim(header, "0123456789") != "" {
 		return configured
@@ -396,15 +380,9 @@ func scheme(r *http.Request) string {
 	return "http"
 }
 
-// accessLog logs one structured line per API request: info for 2xx/3xx/4xx,
-// warn for anything slower than slow (when > 0), error for 5xx. The record
-// is emitted with the request context, so trace_id / span_id / request_id
-// are attached, and it goes through the sampling handler — under load only a
-// sample of ordinary requests is written while every 5xx/slow line survives.
-// 4xx are info rather than warn on purpose: warn is never sampled, and a
-// scanner walking the API would otherwise write a log line per probe. Exact
-// counts live in the http_requests_total metric; the log is for the shape
-// and the outliers.
+// accessLog logs requests with their context: info below 500, warn for slow
+// requests, error for 5xx. Sampling controls routine volume; slow and error
+// lines always survive. Client errors stay info to avoid scanner-driven floods.
 func accessLog(log *slog.Logger, slow time.Duration) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -440,13 +418,9 @@ func accessLog(log *slog.Logger, slow time.Duration) Middleware {
 	}
 }
 
-// recovery turns a panic below it into a 500 problem+json (when nothing was
-// written yet), a structured error log with the stack, an error status on
-// the span and one tick of http_unhandled_errors_total. NewServer installs it
-// twice — around the handler, and around the service's own middleware — both
-// inside the log and metrics middleware, so the 500 is logged and counted
-// like any other. http.ErrAbortHandler is re-raised as net/http expects: it
-// means "drop the connection", not "bug".
+// recovery converts a panic into a 500 response when possible and records its
+// stack, span error, and panic metric. It wraps handlers and custom middleware.
+// http.ErrAbortHandler is re-raised to preserve connection abortion.
 func (s *Server) recovery(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {

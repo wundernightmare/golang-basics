@@ -17,17 +17,9 @@ import (
 // ProblemContentType is the media type for RFC 9457 problem details.
 const ProblemContentType = "application/problem+json"
 
-// Problem is an RFC 9457 (Problem Details for HTTP APIs) error body. It gives
-// every service one machine-readable error shape instead of ad-hoc
-// {"error": "..."} JSON. Type defaults to "about:blank" and Title to the HTTP
-// status text when left empty. Extensions are merged in as top-level members,
-// as the RFC allows (e.g. "code", "errors", "trace_id").
-//
-// Problem is also an error, so a store or service layer can return one and
-// the handler can pass whatever it got to [WriteError]. A 5xx problem should
-// carry the underlying error through [Problem.WithCause] (or [Internal]): the
-// cause is what gets logged and recorded on the span, while the client only
-// sees Detail.
+// Problem is an RFC 9457 body and error. Empty Type and Title use their
+// defaults; Extensions become top-level members. Attach 5xx causes with
+// [Problem.WithCause] or [Internal] for logs and spans without exposing them.
 type Problem struct {
 	Type       string         // URI identifying the problem type (default "about:blank")
 	Title      string         // short, human-readable summary (default: status text)
@@ -125,16 +117,9 @@ func Internal(detail string, cause error) Problem {
 	return NewProblem(http.StatusInternalServerError, detail).WithCause(cause)
 }
 
-// WriteProblem writes p as application/problem+json. Use it from handlers and
-// from the error-mapping layer so failures are always returned in the RFC
-// 9457 shape.
-//
-// Two members are filled in from the request when the caller left them out:
-// Instance becomes the request path, and the request_id extension carries the
-// id the server echoed in X-Request-Id — so an error body alone is enough to
-// find its log lines. A 5xx is also logged at error level with its cause and
-// recorded on the request's span: the client gets "could not persist task",
-// the operator gets the pgconn error.
+// WriteProblem writes an RFC 9457 response, filling Instance and request_id
+// from the request when absent. It logs 5xx causes and records them on the span
+// without exposing them to the client.
 func WriteProblem(w http.ResponseWriter, r *http.Request, p Problem) {
 	if r != nil && p.status() >= http.StatusInternalServerError {
 		reportFailure(r.Context(), p)

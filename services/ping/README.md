@@ -1,10 +1,6 @@
 # ping
 
-A minimal **ping/pong HTTP service** — the example "HTTP service" of this
-monorepo (the Go analogue of an edge crate in the Rust sibling repo). It is
-deliberately tiny: all cross-cutting concerns live in the shared
-[`libs/httpx`](../../libs/httpx) package (plain `net/http`, no framework), so
-`main.go` + `internal/api` is the whole service.
+A minimal ping/pong HTTP service built on [`libs/httpx`](../../libs/httpx).
 
 ## Endpoints
 

@@ -1,26 +1,11 @@
 #!/bin/sh
-# Module discovery — where the justfile, CI, the hooks and the other shell
-# scripts get their module lists. go.work is the source of truth. Not through
-# this script: scripts/cover-files.go, a stdlib-only Go program, parses
-# go.work itself, and a script that works on a chosen set of services names
-# them (cover.sh e2e, host-services-spawn.sh, schemathesis.sh).
-#
-#   scripts/touched-modules.sh --all           every go.work module, in go.work order
-#   scripts/touched-modules.sh --integration   modules with Docker-backed suites:
-#                                              exactly those whose go.mod requires
-#                                              (or is) libs/testx/containers
-#   scripts/touched-modules.sh --services      service names (services/<name>)
-#   scripts/touched-modules.sh --mutation      modules with a .gremlins.yaml
-#   scripts/touched-modules.sh FILE…           the modules containing FILE…
-#
-# The FILE form maps paths to the innermost module that contains them, one
-# module directory per line, deduplicated — used by the lefthook hooks so a
-# commit touching only services/ping lints and tests only services/ping, and a
-# change under libs/testx/containers maps to that module, not libs/testx. A
-# path outside any module (README, justfile, …) prints nothing.
-#
-# POSIX sh (the GitLab jobs run it in alpine / golang images); works from any
-# working directory.
+# Discover modules from go.work:
+#   --all           all modules in workspace order
+#   --integration   modules requiring libs/testx/containers
+#   --services      service names
+#   --mutation      modules with .gremlins.yaml
+#   FILE…           deduplicated innermost modules containing FILEs
+# Paths outside modules print nothing. POSIX sh; works from any directory.
 set -eu
 
 root="$(cd "$(dirname "$0")/.." && pwd)"

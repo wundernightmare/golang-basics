@@ -1,8 +1,5 @@
-// Command consumer is a background worker that drains the tasks.events Kafka
-// topic produced by services/tasks. It runs the consumer loop and the shared
-// libs/httpx admin server (health/metrics/pprof) concurrently under one signal-driven
-// context (the services/heartbeat pattern), so it is observable like any other
-// service and either half failing tears the other down.
+// Command consumer applies tasks.events from Kafka alongside the shared admin
+// server. Either component failing stops the other.
 package main
 
 import (

@@ -1,15 +1,6 @@
-// Package franz is the franz-go provider of libs/kafka: pure Go, no cgo, so
-// a service built with it stays a CGO_ENABLED=0 binary on distroless/static.
-// Import it for its side effect to link it:
-//
-//	import _ "github.com/wundernightmare/golang-basics/libs/kafka-franz"
-//
-// Every libs/kafka key is mapped onto a typed franz-go option (config.go);
-// librdkafka properties (KAFKA_*_EXTRA_PROPERTIES) have no franz-go
-// equivalent and are a config error here. Client metrics come from franz-go
-// hooks (connections, request errors), reported while
-// KAFKA_STATISTICS_INTERVAL_MS is positive (negative = off). See libs/kafka's
-// README for when to pick it over libs/kafka-rdkafka.
+// Package franz registers the pure-Go franz-go provider when imported for side
+// effects. It maps named keys to typed options, rejects librdkafka properties,
+// and reports client metrics through franz-go hooks. See libs/kafka's README.
 package franz
 
 import (
@@ -70,15 +61,10 @@ type producer struct {
 	stats *stats
 }
 
-// Send implements kafka.ProducerClient: TryProduce (never block on a full
-// buffer inside the client) retried while the buffer is full, then the
-// promise awaited.
-//
-// The record is produced with a context that ctx cannot cancel. franz-go
-// fails every buffered record of a partition when the context of the batch's
-// first record ends, so a caller that gave up would fail the sends of other
-// callers. ctx bounds this call's wait instead; the record itself is bounded
-// by RecordDeliveryTimeout (KAFKA_PUBLISH_TIMEOUT).
+// Send retries a full buffer without blocking inside franz-go, then awaits the
+// promise. Production is detached from ctx because franz-go would fail the
+// whole batch when its first caller cancels. ctx bounds only this wait;
+// RecordDeliveryTimeout bounds the record.
 func (p *producer) Send(ctx context.Context, msg kafka.Message) error {
 	rec := &kgo.Record{Topic: msg.Topic, Key: msg.Key, Value: msg.Value}
 	for _, h := range msg.Headers {

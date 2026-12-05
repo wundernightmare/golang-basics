@@ -1,8 +1,7 @@
 # kafka
 
-The shared Kafka layer of golang-basics: one API (`kafka.Producer`,
-`kafka.Consumer`), one config key set, one error taxonomy, one set of metric
-names — and **two client libraries** behind it, picked at build time:
+A shared Kafka API with one configuration, error taxonomy, and metric contract
+behind two client libraries selected at build time:
 
 | Module | Client | Build |
 | --- | --- | --- |
@@ -12,14 +11,9 @@ names — and **two client libraries** behind it, picked at build time:
 | [`libs/kafka/kafkatest`](kafkatest) | the conformance suite both providers run against a real broker | test-only; a module of its own |
 | `libs/kafka-rdkafka/integration`, `libs/kafka-franz/integration` | each provider's broker-backed suite: the conformance suite with that provider linked | test-only; modules of their own |
 
-The Docker stack the broker tests need (testcontainers, the Docker client)
-is required only by `kafkatest` and the two `integration` modules: the
-`go.mod` of `libs/kafka` and of either provider has none of it. A provider's
-own `go.mod` therefore never requires `kafkatest`.
-
-A provider registers itself when imported, the `database/sql` way. Services
-import it in one file per provider, selected by a build tag
-(`services/{tasks,consumer}/internal/kafkaprovider`):
+Only `kafkatest` and integration modules carry container dependencies.
+Providers register on import, selected by build tags in
+`services/{tasks,consumer}/internal/kafkaprovider`:
 
 ```sh
 scripts/build-service.sh tasks                         # librdkafka (default)
@@ -244,15 +238,8 @@ says why.
 
 ## Memory and buffers
 
-The defaults of both clients are sized for throughput, not for a pod with a
-memory limit: librdkafka keeps up to **1 GiB** of unsent records per
-producer and prefetches up to **64 MiB per partition** (`queued.max.messages.kbytes`
-65536 + 100 000 messages); franz-go has **no byte bound at all** on the
-producer buffer and runs fetches against every broker concurrently with
-50 MiB responses. A broker outage (records pile up) or a consumer waking up
-to a deep backlog (prefetch races ahead of the handler) then ends in an
-OOM kill — before the first commit, so the restart does it again. Every
-bound is therefore a named key, always written.
+Client defaults prioritize throughput over pod memory limits and can cause OOM
+during backlogs. Every queue and fetch therefore has an explicit named bound.
 
 **librdkafka**
 
@@ -336,8 +323,8 @@ itself.
 
 ## Consumer: commits, retries, dead-lettering
 
-The loop is the same for both clients (it lives in this package; a provider
-only polls, commits and reports group changes).
+The provider-neutral loop owns processing and commits; drivers poll, commit,
+and report group changes.
 
 | Situation | What happens |
 | --- | --- |
@@ -383,35 +370,17 @@ handler timeout or the retries before raising the interval.
 
 ## Rebalancing
 
-- **`cooperative-sticky`** by default: a member joining or leaving moves only
-  the partitions that must move; the others keep being consumed. `range` /
-  `roundrobin` (eager) stop the whole group on every change.
-- **A live group cannot switch** between eager (`range`, `roundrobin`) and
-  cooperative (`cooperative-sticky`) by a rolling deploy: old and new members
-  share no protocol and the group cannot form. Stop the group (scale to
-  zero), then start it with the new strategy. Members built with different
-  providers can share a group as long as the strategy is the same.
-- **Commit on revoke.** The loop commits before it lets a rebalance happen;
-  the revoke callback commits anything still pending (a commit that failed
-  earlier, or on shutdown) before the partitions move. That is the last
-  commit for those partitions: if it fails, their offsets are forgotten all
-  the same (the new owner re-reads from the last commit — at-least-once), and
-  no commit ever names a partition the member does not own — the broker
-  would accept it and move the new owner's position back. Lost partitions
-  (session expired) are dropped, never committed — they already belong to
-  someone else.
-- **How each client holds a rebalance back.** franz-go: `BlockRebalanceOnPoll`
-  — after a poll the client waits for the loop's `AllowRebalance` (called
-  after the commit). librdkafka: group changes are only delivered from inside
-  `Poll`, through the rebalance callback, so a batch being processed is never
-  interrupted; records polled for a partition revoked in the same `Poll` are
-  dropped (the new owner gets them).
-- **Timeouts.** `KAFKA_CONSUMER_SESSION_TIMEOUT_MS` (45 s): how long a member
-  may be silent (heartbeats run in the background) before the group moves its
-  partitions. `KAFKA_CONSUMER_MAX_POLL_INTERVAL_MS` (5 min): how long the
-  loop may go without polling (librdkafka leaves the group after it); in
-  franz-go the closest knob is the rebalance timeout, how long a member may
-  take to finish its batch and rejoin.
+- `cooperative-sticky` moves only necessary partitions. Switching assignment
+  strategies requires stopping the group; provider choice can differ only when
+  the strategy matches.
+- The loop commits before allowing a rebalance. Revoke performs a final commit,
+  then forgets those offsets to avoid rewinding the new owner. Lost partitions
+  are never committed.
+- franz-go holds rebalances with `BlockRebalanceOnPoll` until `AllowRebalance`;
+  librdkafka delivers them only inside `Poll` and drops records for partitions
+  revoked during that poll.
+- Session timeout controls dead-member detection; max poll interval bounds
+  processing and retries. franz-go approximates the latter with rebalance timeout.
 
 ## TLS, SASL, custom CA, mTLS
 
@@ -550,10 +519,9 @@ audit.MustRegister(auditProducer.Collectors()...)
 
 A producer and a consumer need none of this: their series differ by `client`.
 
-**Consumer-group lag is the broker's metric, not ours.** The broker knows
-every group's committed offset and every partition's end, once, also while
-no member runs; a member only knows what it owns right now, and summing
-members double-counts during a rebalance. So the services export no lag:
+**Consumer-group lag belongs to the broker**, which knows committed offsets and
+partition ends even without active members. Services do not export it; summing
+member-local views would be wrong during rebalances.
 
 | Broker | Lag metrics |
 | --- | --- |

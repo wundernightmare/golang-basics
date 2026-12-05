@@ -18,13 +18,8 @@ const Prefix = "HEARTBEAT_"
 // when both run on one host.
 const defaultAdminAddr = ":9081"
 
-// Config is the heartbeat worker configuration: the shared server config
-// (embedded, so every libs/httpx key — admin listener, token, timeouts, log
-// level and sampling — is available with the HEARTBEAT_ prefix and the same
-// defaults) plus the worker's own tick interval. A worker has no API
-// listener, only the admin one: HTTP_ADDR is ignored.
-//
-// Keys (all prefixed HEARTBEAT_; see libs/httpx for the full list):
+// Config combines httpx settings with the worker tick interval. HTTP_ADDR is
+// ignored. Keys use HEARTBEAT_; commonly overridden keys include:
 //
 //	HEARTBEAT_ADMIN_ADDR             health/metrics/pprof listen address       (default ":9081")
 //	HEARTBEAT_ADMIN_TOKEN            bearer token for /admin/* and /debug/*    (default "": see ADMIN_INSECURE)
@@ -46,9 +41,7 @@ type Config struct {
 // variables and validates it.
 func Load() (Config, error) { return LoadFrom(nil) }
 
-// LoadFrom is [Load] reading environ instead of the process environment
-// (nil means the process environment). Tests pass a map, so they need no
-// t.Setenv and can run in parallel.
+// LoadFrom is [Load] with an explicit environment; nil uses the process environment.
 func LoadFrom(environ map[string]string) (Config, error) {
 	var cfg Config
 	if err := env.ParseWithOptions(&cfg, env.Options{Prefix: Prefix, Environment: environ}); err != nil {

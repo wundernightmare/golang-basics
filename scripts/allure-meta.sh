@@ -1,23 +1,7 @@
 #!/usr/bin/env bash
-# allure-meta.sh — the report metadata Allure reads from the results directory:
-#
-#   scripts/allure-meta.sh <results-dir>
-#
-#   categories.json  copied from the tracked allure/categories.json: how a
-#                    failure is bucketed on the Categories tab — a ticketed
-#                    flake, an infrastructure failure (docker / testcontainers /
-#                    connection refused / timeouts), a product defect (an
-#                    assertion), or skipped. First match wins, in file order.
-#   executor.json    who ran the suite and where (the Executors widget; TestOps
-#                    keys a launch on it): GitHub Actions or GitLab CI from the
-#                    runner's default variables, otherwise "local" with the
-#                    build named by `git describe`.
-#
-# `just allure` and both pipelines' allure-report jobs call it on the
-# results directory scripts/allure-collect.sh assembled (JUnit XML + the e2e
-# suite's native results) right before `allure generate`. GITHUB_* / CI_* are
-# the runners' default environment —
-# no `github.*` context is interpolated into a run: script for this.
+# Usage: scripts/allure-meta.sh <results-dir>
+# Copies tracked failure categories and writes executor metadata from GitHub,
+# GitLab, or local Git environment before Allure report generation.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

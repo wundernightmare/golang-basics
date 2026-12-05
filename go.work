@@ -1,9 +1,5 @@
-// go.work — workspace file tying together every module in the monorepo.
-//
-// This is the Go analogue of a Cargo workspace: each "member" is its own
-// module with its own go.mod (mirroring one crate = one module), and the
-// workspace makes local cross-module imports resolve to the on-disk source
-// rather than a published version. Run `go work sync` after adding a module.
+// go.work resolves local cross-module imports to on-disk source. Run go work
+// sync after adding a module.
 //
 // Members:
 //   e2e                         — end-to-end suite: spawns the service binaries (go test -tags e2e)

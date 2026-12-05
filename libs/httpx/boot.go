@@ -19,27 +19,13 @@ const (
 	ExitConfig = 78 // EX_CONFIG: the configuration does not load or validate
 )
 
-// Boot is the configuration half of a service's main: it handles the
-// command line every binary shares, loads the configuration, and says how
-// to exit when the process should not go on.
+// Boot handles shared configuration flags:
 //
-//	--help              what configures the binary and these flags
-//	--check-config      load and validate, print "config ok" or the problems,
-//	                    exit 0 or 78 — a deploy pipeline's pre-flight
-//	--config-reference  every key: env name, YAML path, default (secrets
-//	                    marked), from the struct tags — never out of date
+//	--help              print flags and configuration
+//	--check-config      validate configuration; exit 0 or 78
+//	--config-reference  print environment keys, YAML paths, and defaults
 //
-// Typical use:
-//
-//	func main() {
-//		cfg, code, ok := boot.Config(os.Args[1:], os.Stdout, os.Stderr)
-//		if !ok {
-//			os.Exit(code)
-//		}
-//		if err := run(cfg); err != nil {
-//			os.Exit(1)
-//		}
-//	}
+// Call Boot.Config from main and exit with its code when ok is false.
 type Boot[T any] struct {
 	Name     string            // binary name, for --help and messages
 	Prefix   string            // environment prefix of every key, e.g. "TASKS_"

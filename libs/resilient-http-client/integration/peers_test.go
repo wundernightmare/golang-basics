@@ -16,18 +16,9 @@ import (
 	"github.com/wundernightmare/golang-basics/libs/testx/containers"
 )
 
-// The request reaches Redpanda and is stored; the acknowledgement never comes
-// back. The client reports a timeout — and what it does next decides how many
-// records the topic ends up with:
-//
-//   - a POST is sent once. One record. The caller got an error for a write
-//     that happened: only the caller can decide what that means.
-//   - SendWithRetry does not change that: without an Idempotency-Key a POST
-//     is not retried.
-//   - with an Idempotency-Key the client retries — and this server stores
-//     every attempt. The header is the caller's promise that the server
-//     deduplicates; the client cannot check it, and a broken promise is
-//     duplicates.
+// A stored request with a lost acknowledgement times out. Unkeyed POST must not
+// retry. Idempotency-Key permits retries, but this non-deduplicating server then
+// stores duplicates; the client cannot verify the server's promise.
 //
 //nolint:paralleltest // serial: shares the Toxiproxy proxy in front of Redpanda
 func TestChaos_LostAcknowledgement(t *testing.T) {

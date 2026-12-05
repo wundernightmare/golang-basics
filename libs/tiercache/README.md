@@ -1,24 +1,9 @@
 # tiercache
 
-A two-level read cache for values that are read far more often than they
-change: a fixed-size **L1** inside the process — a store the service
-chooses: [`offheap`](offheap)
-([`fastcache`](https://github.com/VictoriaMetrics/fastcache)),
-[`onheap`](onheap) ([`freecache`](https://github.com/coocood/freecache)), or
-its own — in front of a shared **L2** (`tiercache.Remote`: Valkey, through
-[`libs/valkey`](../valkey)), in front of the source of truth (a loader).
-
-It is assembled from tested parts — the store, the client, singleflight, the
-TTL jitter and the tombstone scheme — and owns only the envelope and the read
-rules.
-
-The module requires neither `libs/valkey` nor a Valkey client: `Remote` is an
-interface that `*valkey.Cache` happens to implement, and a service that runs
-on L1 alone links none of it. Each store is a module of its own for the same
-reason — `offheap` is what needs `fastcache`, `onheap` what needs
-`freecache`, and a service requires the one it names — and so are the worked
-example of a codec, [`credential`](credential) (`google.golang.org/protobuf`),
-and the suite that needs Docker, [`integration`](integration).
+A two-level read cache: a fixed-size L1 in the process, shared Valkey L2, then
+the source of truth. L1 uses [`offheap`](offheap), [`onheap`](onheap), or a
+custom store. L2 uses the `Remote` interface implemented by `*valkey.Cache` and
+is optional. Store and integration dependencies live in separate modules.
 
 ## Usage
 
@@ -95,19 +80,13 @@ cached, and is not an invalidation either: it takes the key out of L1 and L2
 and leaves `tiercache_invalidations_total` alone. So every read of a key the
 source does not have reaches the source (one load at a time per key).
 
-**The shared lookup.** It is detached from the cancellation of the caller
-that started it and keeps that caller's deadline. A caller that leaves fails
-nobody. A deadline that ends the lookup ends it for the caller it belonged
-to: one that joined and still has time starts the next lookup, bounded by its
-own deadline, instead of returning somebody else's `DeadlineExceeded`.
+**The shared lookup.** It keeps the starter's deadline and trace but ignores
+its cancellation. A remaining caller with time left starts another lookup after
+that deadline instead of receiving another caller's timeout.
 
-**A panic** in the loader, the codec or the remote is the failure of that
-lookup: every caller waiting for it gets an error for which
-`errors.Is(err, tiercache.ErrPanic)` holds, the stack is logged at error
-level, and a background refresh that panicked counts as a failed refresh. The
-lookup runs in a goroutine of the cache, so without this no `recover` of the
-caller's — the recovery middleware of `httpx` included — would keep the
-process alive.
+**A panic** in the loader, codec, or remote becomes `tiercache.ErrPanic` for
+every waiter and is logged with its stack. This is required because lookups run
+on cache goroutines, outside caller recovery.
 
 **Close** cancels the lookups and refreshes in flight, waits for them and
 empties L1. Afterwards `Get` and `Invalidate` return `tiercache.ErrClosed`.
@@ -138,23 +117,14 @@ is assumed for L2 to be of use, not for correctness.
 
 ## Without Valkey
 
-L1 is the always-on level. Pass the untyped `nil` as the remote and the cache
-runs on L1 and the loader alone. With a remote that is unreachable, slow or
-cutting connections, no read fails either: every L2 command has its own
-deadline (`VALKEY_OP_TIMEOUT`), the circuit breaker of
-[`libs/resilience`](../resilience) skips L2 for `breaker.open_timeout` once
-`breaker.failure_ratio` of its recent calls failed
-(`tiercache_circuit_breaker_state` says when), and the loader answers. What is
-lost meanwhile is sharing between processes and invalidation, both bounded
-by the TTL; when the subscription comes back, L1 starts over. While L2 is
-skipped a loaded value goes into L1 without L2 being asked whether a
-tombstone refuses it: there is nobody to ask.
+An untyped nil remote disables L2. A slow or unreachable remote falls back to
+the loader; per-command deadlines and the breaker bound its cost. Unverified
+loads are not retained in L1. Existing entries age out normally, and L1 resets
+after subscription recovery.
 
-The breaker counts L2's failures, not the callers': an L2 call that fails
-because the lookup's own context was done — its caller cancelled, or out of
-time before the call was made — is not counted, so requests that arrive with
-their budget spent do not switch a healthy L2 off. An L2 call that times out
-on its own deadline is counted.
+The breaker ignores failures caused by caller cancellation but counts L2
+timeouts. `breaker.failure_ratio: 0` disables it; without a breaker every L2
+miss waits for its deadline.
 
 `breaker.failure_ratio: 0` is no breaker, as for every breaker of
 `libs/resilience` — and it is what a `Config` built by hand has, unless it
@@ -163,36 +133,14 @@ L1 asks L2 and waits out its deadline for as long as L2 is down.
 
 ## Invalidation
 
-`Invalidate(key)` drops the key from this process's L1, replaces it in Valkey
-with a tombstone (which refuses the fills of readers that loaded the old row —
-the scheme of `libs/valkey`), and publishes it on `tc:<name>:inv` so every
-other process drops it from its L1. Five races are closed and tested:
+`Invalidate(key)` clears local L1, writes an L2 tombstone, and publishes to
+other processes. Epochs prevent pre-invalidation fills from restoring stale L1
+values; compare-and-set protects L2. After success, local reads cannot join an
+older lookup, while existing waiters may keep its result.
 
-- a load that straddles the commit is not written to L2 (tombstone) nor L1;
-- a value read from L2 just before the invalidation is not copied into L1
-  just after it (fills are ordered against invalidations by an epoch);
-- a refresh replaces only the value it started from (atomic compare-and-set);
-- a read that begins after the invalidation does not join a lookup that
-  began before it (a miss or a background refresh still holding the old
-  row): once `Invalidate` has returned, the process reads its own write. The
-  callers already waiting for that lookup get its answer — they asked before
-  the write;
-- a read of this process that finds the old value in L2 while the tombstone
-  is still on its way there does not leave it in L1: `Invalidate` drops the
-  key once more after the tombstone is written. That holds with
-  `DisableInvalidation` and when the publish fails, where no message of the
-  process's own would have done it.
-
-An invalidation costs the lookups in flight at that moment their L1 fill —
-those of its own key, and of the keys that share its epoch (one key in 256):
-they are answered, and loaded again at the next read.
-
-Pub/Sub is at most once: each time the subscription is re-established, L1 is
-emptied. For `TombstoneTTL` after an invalidation the key is not cached at
-all — reads go to the loader. A load that began before the invalidation and
-takes longer than `TombstoneTTL` finds the tombstone gone and writes the row
-it read to L2: `TombstoneTTL` (5s) has to exceed the slowest load.
-`DisableInvalidation` runs on TTLs alone.
+Invalidation can discard fills in the same epoch shard. Reconnecting the
+at-most-once subscription clears L1. Choose `TombstoneTTL` above the slowest
+load; `DisableInvalidation` relies on TTL alone.
 
 ## Memory
 
@@ -221,20 +169,11 @@ imports.
 
 ### A store of your own
 
-L1 is an interface, `tiercache.Store`, and the second argument of `New` is
-any `func(maxBytes int) tiercache.Store`. What a cache relies on — and no
-more than that; eviction policy, layout and where the memory lives are the
-store's business:
-
-| | A store must |
-| --- | --- |
-| Concurrency | take any method from any number of goroutines; each call takes effect at one instant between its start and its return |
-| No failures, no waiting | do no I/O, return no error, block on nothing but its own short critical sections — `Get` is on the path of every read |
-| Keys and values | accept any key of 1 to 512 bytes and any value, an empty one included (found, not absent); neither needs to be text |
-| Forget, never misremember | report a key as not found whenever it likes (that is eviction) — but never report a value other than the one given to the latest `Set` of that key: not another key's, not a part of one, not an earlier one. After `Delete`, after `Reset`, and after a `Set` whether it kept the new value or not, the old one is gone for good |
-| Be of use | find, with no other call in between, an entry within `MaxEntry` that was just set |
-| Share nothing | keep no reference to the value given to `Set` or the buffer given to `Get`, and change neither beyond appending to that buffer |
-| Bounded memory | never report more `Bytes` than the capacity it was built with, as its provider documents it |
+L1 is a `tiercache.Store` factory interface. A custom store must be concurrent,
+nonblocking except short critical sections, and bounded by its documented
+capacity. Keys are nonempty and values arbitrary bytes. It may evict entries but
+must never return another or earlier value, and a Get immediately after Set
+must succeed within `MaxEntry`. Calls retain no caller buffers.
 
 [`storetest.Run`](storetest) checks each line against the store itself, under
 concurrency and at several capacities; `offheap` and `onheap` pass it, and a
@@ -277,14 +216,10 @@ be disabled on Valkey before 8.1.
 
 ## Configuration
 
-`tiercache.Config` carries `env` and `yaml` tags; a service embeds one per
-cache with an `envPrefix` and loads it over `tiercache.DefaultConfig()`, which
-holds every default below. `Config.Validate()` answers before anything is
-built: it judges the configuration with the defaults below in place of the
-fields left at zero, exactly as `New` does, and `New` calls it; what it
-refuses matches `errors.Is(err, tiercache.ErrConfig)`. The one field
-whose zero is not "the default" is `breaker.failure_ratio`: 0 switches the
-breaker off, and its 0.5 is `DefaultConfig`'s alone.
+`tiercache.Config` loads over `DefaultConfig` with a prefix per cache.
+`Validate` applies the same defaults as `New` and returns `tiercache.ErrConfig`.
+Only `breaker.failure_ratio` differs from normal zero handling: zero disables
+the breaker; `DefaultConfig` supplies 0.5.
 
 | Env | YAML | Default | |
 | --- | --- | --- | --- |

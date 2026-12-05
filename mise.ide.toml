@@ -1,15 +1,6 @@
-# mise profile "ide" — VS Code Go tooling, layered on mise.toml when MISE_ENV
-# includes ide (`just setup-ide`; export MISE_ENV=ide in the shell VS Code
-# starts from so the shims resolve them).
-#
-# The Go extension otherwise `go install`s these into GOPATH/bin at whatever
-# version happens to be latest that day, per machine. `.vscode-example/
-# settings.json` points the extension at these shims with autoUpdate off.
-#
-# `go:` backend — built from source against the pinned Go, so the first
-# install takes a few minutes. staticcheck is deliberately absent: the
-# golangci-lint `standard` set already runs it. goplay is absent too: its only
-# release (v1.0.0, 2016) has no go.mod and cannot be `go install`ed by version.
+# mise profile "ide": pinned VS Code Go tooling layered on mise.toml with
+# MISE_ENV=ide. staticcheck already runs through golangci-lint; goplay has no
+# versioned go.mod and is excluded.
 
 [tools]
 "go:golang.org/x/tools/gopls"          = "0.23.0" # language server

@@ -1,45 +1,11 @@
 #!/usr/bin/env bash
-# build-service.sh — the one place the host release build line lives.
-#
-#   scripts/build-service.sh <service> [output-path]
-#
-# Trimmed, stripped binary — static without cgo; KAFKA_PROVIDER below says
-# what the rdkafka provider links — with the build stamped into libs/httpx
-# (surfaces in build_info, /version, the OTel resource and the startup log):
-#
-#   VERSION     httpx.Version    default: `git describe --tags --always --dirty`, else "dev"
-#   GIT_SHA     httpx.Revision   default: `git rev-parse HEAD`, else empty
-#   BUILD_TIME  httpx.BuildTime  default: the HEAD commit time (RFC 3339, UTC) —
-#                                reproducible: the same commit stamps the same time
-#
-# KAFKA_PROVIDER picks the Kafka client a service with Kafka links (the
-# services with internal/kafkaprovider; libs/kafka/README.md):
-#
-#   rdkafka (default)  librdkafka via confluent-kafka-go: CGO_ENABLED=1, the
-#                      bundled static librdkafka (the host's libc stays dynamic;
-#                      the image links a fully static musl binary)
-#   franz              franz-go: CGO_ENABLED=0 -tags kafka_franz
-#
-# FIPS=1 builds against Go's frozen FIPS 140-3 module (GOFIPS140, no cgo, no
-# BoringCrypto): the binary runs with GODEBUG fips140=on by default and says so
-# on /version ("fips140": true) and in its start-up line. docs/RUNTIME.md
-# "FIPS 140-3" has what that does and does not guarantee.
-#
-#   GOFIPS140_VERSION  the module snapshot, default v1.0.0 — must exist under
-#                      $(go env GOROOT)/lib/fips140
-#
-# Only Go's own crypto is covered: librdkafka brings OpenSSL through cgo, so a
-# FIPS build of a service with Kafka needs KAFKA_PROVIDER=franz and is refused
-# otherwise.
-#
-# COVER=1 builds a coverage-instrumented binary (every workspace package,
-# -covermode=atomic) that writes its counters to GOCOVERDIR on a clean exit —
-# how the e2e layer contributes to the merged coverage. Never for a release.
-#
-# Used by the justfile (release, e2e-build), both CI pipelines, the host
-# spawner, schemathesis and the k6 scripts. docker/service.Dockerfile repeats
-# the same ldflags because it builds inside the image, from the same build
-# arguments (VERSION / GIT_SHA / BUILD_TIME).
+# Usage: scripts/build-service.sh <service> [output-path]
+# Builds a trimmed binary with reproducible VERSION, GIT_SHA, and BUILD_TIME
+# metadata derived from Git unless overridden.
+# KAFKA_PROVIDER=rdkafka (default) uses cgo; franz uses CGO_ENABLED=0 and the
+# kafka_franz tag. FIPS=1 uses Go's FIPS module (GOFIPS140_VERSION, default
+# v1.0.0) and requires franz for Kafka services. COVER=1 instruments all
+# workspace packages into GOCOVERDIR and is not for releases.
 set -euo pipefail
 
 svc="${1:?usage: build-service.sh <service> [output]}"

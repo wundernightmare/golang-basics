@@ -1,10 +1,7 @@
 # pgx / integration
 
-`pgx` against a real PostgreSQL: the pool, the unit of work and `Migrate`,
-directly, behind PgBouncer in both pooling modes, and through a network that
-fails on purpose. A Go module of its own, inside `pgx`'s folder:
-testcontainers, the Docker client and Toxiproxy are this module's
-dependencies and never appear in `pgx`'s `go.mod`.
+Integration tests for `pgx` against PostgreSQL, PgBouncer, and network faults.
+This separate module keeps test dependencies out of `pgx`.
 
 ```sh
 just mod libs/pgx/integration test   # from the repo root; needs Docker

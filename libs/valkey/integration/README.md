@@ -1,9 +1,7 @@
 # valkey integration suite
 
-`libs/valkey` against a real Valkey: the shared plaintext server from
-`libs/testx/containers.Valkey` and a dedicated fixture that requires a client
-certificate. A module of its own so that testcontainers, the Docker client and
-Toxiproxy stay out of the `go.mod` of `libs/valkey`.
+`libs/valkey` against real Valkey with plaintext, mTLS, and network faults.
+This separate module keeps test dependencies out of `libs/valkey`.
 
 It owns what only a real server can say:
 

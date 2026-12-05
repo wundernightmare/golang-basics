@@ -16,18 +16,9 @@ import (
 // valid JSON, so no cached value can collide with it.
 const tombstoneValue = "\x00valkey:tombstone"
 
-// Tombstone invalidates key for ttl: the current value (if any) is replaced by
-// a marker that reads as a miss and that cache fills ([Aside], [Cache.SetNX])
-// cannot overwrite until it expires. Call it after the write to the source of
-// truth has committed.
-//
-// Why not a plain DEL: a reader that loaded the old row just before the
-// commit writes it back just after the DEL, and the stale value lives for a
-// full TTL — worse, a deleted row is resurrected. With a tombstone that
-// write-back is refused (it is a SET NX). The window left is a reader that
-// sits between its load and its write-back for longer than ttl, so ttl
-// should be a few times the slowest load (seconds, not milliseconds). Reads
-// during ttl go to the source of truth; the first one after it re-fills.
+// Tombstone invalidates key after a source write commits. Until ttl expires,
+// reads miss and fills cannot overwrite the marker, preventing an earlier load
+// from restoring stale data. Choose ttl above the slowest load-to-fill interval.
 func (c *Cache) Tombstone(ctx context.Context, key string, ttl time.Duration) error {
 	if ttl <= 0 {
 		return fmt.Errorf("valkey: tombstone %q: ttl must be positive", key)
@@ -43,40 +34,20 @@ func (c *Cache) Tombstone(ctx context.Context, key string, ttl time.Duration) er
 // ErrLoadPanic is the error of an [Aside] call whose loader panicked.
 var ErrLoadPanic = errors.New("valkey: loader panicked")
 
-// Aside is the cache-aside (lazy-loading) pattern as a generic helper: it
-// returns the JSON-decoded value at key on a hit, otherwise loads it and
-// fills the cache. The boolean reports a hit.
+// Aside returns the JSON value at key, or calls load and fills the cache. The
+// boolean reports a cache hit.
 //
-//   - Concurrent misses on one key share a single load (singleflight): a hot
-//     key expiring does not turn into N identical queries. Each caller still
-//     honours its own context while it waits; the shared load runs detached
-//     from the first caller's cancellation (keeping its deadline and trace),
-//     so one impatient client cannot fail the others. That deadline is the
-//     first caller's alone: a caller that joined the load and still has time
-//     when it runs out loads again, once, under its own context. Waiters
-//     receive the same value — treat a shared pointer/slice/map T as
-//     read-only. One key is one T: a caller that joins a load of another
-//     type gets an error.
-//   - The fill is a SET NX with ttl ±10% ([resilience.Jitter]): it never
-//     overwrites a tombstone ([Cache.Tombstone]), so a load that raced an
-//     invalidation cannot resurrect stale data.
-//   - A corrupt entry, a failed lookup or a failed fill is a miss / a warning:
-//     the source of truth (load) always wins, so caching never turns a
-//     readable value into an error. A corrupt entry is replaced by the loaded
-//     value (compare-and-set against the bytes that were read, so still never
-//     over a tombstone). After a failed lookup the fill is skipped: a cache
-//     that does not answer costs the caller one OpTimeout, not two. The
-//     warnings of a failing cache are limited to one per ten seconds each,
-//     with the number left out; cache_command_errors_total has the rate.
-//   - load's own error is returned as is. A panic in load is recovered,
-//     logged with its stack, and returned to every waiter as an error
-//     wrapping [ErrLoadPanic]: it would otherwise surface on a goroutine no
-//     recover of the caller's reaches, and end the process.
-//   - A caller whose context is over when the lookup fails gets its
-//     context's error: nothing is loaded and nothing is logged as a cache
-//     failure.
-//   - key is written whole into the log lines and the error texts of Aside:
-//     it must not carry a secret or personal data.
+// Concurrent misses share a load while retaining their own wait contexts. The
+// shared load keeps its starter's deadline but ignores its cancellation; a
+// waiter with time remaining retries after that deadline. Shared reference
+// values must be treated as read-only, and a key must always use the same T.
+//
+// Fills use SET NX with ttl ±10% and never overwrite tombstones. Corrupt values
+// are compare-and-set with loaded data. Cache failures fall back to load and
+// are logged at a limited rate; failed lookups skip the fill. Loader errors are
+// returned unchanged and panics wrap [ErrLoadPanic].
+//
+// Keys appear in logs and errors and must not contain secrets or personal data.
 func Aside[T any](ctx context.Context, cache *Cache, key string, ttl time.Duration, load func(ctx context.Context) (T, error)) (T, bool, error) {
 	var zero T
 

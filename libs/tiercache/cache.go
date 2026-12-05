@@ -43,14 +43,9 @@ var ErrConfig = errors.New("tiercache: invalid config")
 // empty or longer than [MaxKeyLen].
 var ErrKey = errors.New("tiercache: a key is 1 to 512 bytes")
 
-// KeyOf is the key for an identifier that is a secret (an API key, a token)
-// or may be longer than [MaxKeyLen]: its SHA-256, 32 bytes.
-//
-// A key is any string of 1 to [MaxKeyLen] bytes — an id, a UUID, a
-// "tenant:42" — and travels as it is: it is the loader's argument, a part of
-// the L2 key ("tc:<name>:<key>") and the message on the invalidation
-// channel. So a key is visible to whoever can read Valkey (MONITOR, the slow
-// log, a dump): never make one out of a secret, hash the secret.
+// KeyOf returns a 32-byte SHA-256 key for secrets and long identifiers. Plain
+// keys contain 1 to [MaxKeyLen] bytes and pass unchanged to the loader, L2, and
+// invalidation channel, making them visible to Valkey operators.
 func KeyOf(s string) string {
 	sum := sha256.Sum256([]byte(s))
 
@@ -72,11 +67,8 @@ type Cache[T any] struct {
 	log     *slog.Logger
 	metrics *metrics
 	breaker *resilience.Breaker // keeps a failing L2 from costing every miss a command timeout
-	// flight shares one lookup between the callers that ask for a key while
-	// it runs. An invalidation makes the key's lookup unjoinable (and a
-	// reset, every lookup, by replacing the group): whoever asks afterwards
-	// starts a new one, because the one in flight may hold the row the
-	// write replaced. Those already waiting still get its answer.
+	// flight coalesces concurrent lookups per key. Invalidation prevents new
+	// callers from joining an older lookup; existing waiters keep its result.
 	flight  atomic.Pointer[singleflight.Group]
 	buffers sync.Pool // *[]byte
 
@@ -90,16 +82,9 @@ type Cache[T any] struct {
 	// nothing about the value's age: it is not trusted (see trusted).
 	longestMs int64
 
-	// fillMu orders L1 fills against invalidations: a fill holds it shared
-	// and checks that its key's epoch has not moved since its read began; an
-	// invalidation moves the epoch and removes the entry under the exclusive
-	// lock. Without it a value read just before an invalidation could be
-	// written to L1 just after it and live there for a full TTL.
-	//
-	// An epoch is shared by the keys that hash to one of epochShards, so an
-	// invalidation costs the lookups in flight of its own key and of one key
-	// in epochShards of the others their L1 fill; resets is the epoch of
-	// every key at once.
+	// fillMu prevents pre-invalidation values from filling L1 afterward. Each
+	// key belongs to an epoch shard; invalidation advances its epoch, while
+	// resets advance every epoch. Colliding keys may discard an in-flight fill.
 	fillMu sync.RWMutex
 	seed   maphash.Seed
 	epochs [epochShards]atomic.Uint64
@@ -236,22 +221,13 @@ func (c *Cache[T]) begin() bool {
 	return true
 }
 
-// Get returns the value for key.
+// Get serves fresh L1 values without I/O and refreshes values older than
+// SoftTTL in the background. Older or absent values come from L2 or the loader.
+// Concurrent callers share one lookup per key; its starter's deadline bounds the
+// load, and remaining callers may retry after it expires.
 //
-//   - Younger than SoftTTL in L1: returned as is. This path does no I/O, takes
-//     no exclusive lock and allocates only what the codec's Decode does.
-//   - Between SoftTTL and HardTTL: returned as is, and refreshed in the
-//     background — at most one refresh per key, RefreshConcurrency in all.
-//   - Past HardTTL or absent: ignored. The value comes from L2 or, failing
-//     that, from the loader; concurrent callers for one key share one such
-//     lookup, each honouring its own ctx while it waits. The lookup runs
-//     until the deadline of the caller that started it; a caller that joined
-//     and has time left when that deadline ends the lookup starts another.
-//
-// An unreachable L2 never fails a read: the loader answers, L1 keeps what it
-// has. When the loader fails too, a value past HardTTL is served for
-// StaleIfError more; beyond that the loader's error is returned. A panic in
-// the loader, the codec or the remote is returned as [ErrPanic].
+// L2 failure falls back to the loader without retaining an unverified L1 copy.
+// Loader failure may serve stale data for StaleIfError. Panics wrap [ErrPanic].
 func (c *Cache[T]) Get(ctx context.Context, key string) (T, error) {
 	if !validKey(key) || c.closed.Load() {
 		var zero T
@@ -313,29 +289,16 @@ func (c *Cache[T]) usable(env []byte, nowMs int64) (value T, stale, ok bool) {
 	return value, nowMs >= softMs, err == nil
 }
 
-// trusted reports whether a hard deadline is one this process could have set
-// at nowMs or earlier. The deadlines in an envelope are wall-clock instants,
-// and an envelope in L2 was written by another process: without this, a
-// writer whose clock runs ahead by an hour gives every reader a value that
-// stays fresh for an hour, in their L1, whatever HardTTL says. An untrusted
-// envelope is a miss — the source answers and the entry is replaced.
-//
-// The other direction needs no rule: a deadline from a clock that runs
-// behind is merely nearer, and the value is reloaded sooner.
+// trusted rejects deadlines beyond what this process could have set, preventing
+// a writer with a fast clock from keeping foreign L1 entries fresh too long.
+// Earlier deadlines are safe and only reload sooner.
 func (c *Cache[T]) trusted(hardMs, nowMs int64) bool {
 	return hardMs-nowMs <= c.longestMs
 }
 
-// Invalidate drops key everywhere after a write to the source of truth has
-// committed: from this process's L1 at once, from L2 by a tombstone that
-// also refuses fills racing the write (see libs/valkey), and from every other
-// process's L1 through the invalidation channel.
-//
-// The local part cannot fail, and holds whatever the rest does: once
-// Invalidate has returned, this process does not read the value from before
-// it again. An error means L2 or the channel could not be reached: other
-// processes then keep the old value until its TTL (or until their
-// subscription reconnects, which empties their L1) — log it.
+// Invalidate removes key from local L1, tombstones it in L2, and notifies other
+// processes after a source commit. Local staleness cannot return after success.
+// L2 or publish errors leave other processes stale until TTL or reconnection.
 func (c *Cache[T]) Invalidate(ctx context.Context, key string) error {
 	switch {
 	case !validKey(key):
@@ -387,12 +350,9 @@ const (
 	sourceStaleError
 )
 
-// fetch is the synchronous path of a miss: one lookup per key however many
-// callers. The shared lookup runs detached from the first caller's
-// cancellation, keeping its deadline and trace: a caller that leaves does
-// not fail the others. Its deadline can: the lookup then ends with a context
-// error that is not the joiners', and one of them with time left asks again
-// — as the first caller of the next lookup, bounded by its own deadline.
+// fetch coalesces a synchronous lookup per key. It keeps the starter's deadline
+// and trace but ignores cancellation; remaining callers may start another when
+// that deadline expires.
 func (c *Cache[T]) fetch(ctx context.Context, key string) (T, error) {
 	var zero T
 
@@ -584,8 +544,8 @@ func (c *Cache[T]) resolve(ctx context.Context, key string, refreshing bool) (re
 
 	// L2 decides whether this load may be cached at all: a tombstone, or a
 	// value somebody else wrote meanwhile, refuses the write, and then L1
-	// must not keep it either. With L2 unreachable there is nobody to ask —
-	// and nobody to learn of an invalidation from; L1 keeps it for its TTL.
+	// must not keep it either. If L2 could not answer, the value is served
+	// without an unverified L1 copy.
 	// L2 keeps the entry for StaleIfError past its hard deadline: that is
 	// where staleFallback finds it when the source fails.
 	if c.remoteStore(ctx, remoteKey, held, string(env), hardTTL+c.cfg.StaleIfError, heldFound) {
@@ -796,8 +756,8 @@ func (c *Cache[T]) remoteGet(ctx context.Context, remoteKey string) (string, boo
 
 // remoteStore writes a loaded value to L2 — over the value the lookup started
 // from when there was one, into the empty key otherwise — and reports whether
-// L1 may keep it too: yes when L2 took it or could not be asked, no when L2
-// refused it.
+// L1 may keep it too. Only a successful write proves that no tombstone or
+// newer value refused it; an error or a skipped call leaves that unknown.
 func (c *Cache[T]) remoteStore(ctx context.Context, remoteKey, old, env string, ttl time.Duration, replace bool) bool {
 	if c.remote == nil {
 		return true
@@ -818,10 +778,10 @@ func (c *Cache[T]) remoteStore(ctx context.Context, remoteKey, old, env string, 
 		return outcome(ctx, err)
 	})
 	if skipped != nil {
-		return true
+		return false
 	}
 
-	return stored || err != nil
+	return stored
 }
 
 // outcome is what an L2 call tells the breaker. A call made on a context

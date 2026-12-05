@@ -1,11 +1,8 @@
 # consumer
 
-A **Kafka consumer worker** that drains the `tasks.events` topic produced by
-[`services/tasks`](../tasks) (through its outbox). It is the broker-fed
-counterpart to [`services/heartbeat`](../heartbeat)'s ticker: the worker loop
-and the shared [`libs/httpx`](../../libs/httpx) admin server
-(health/metrics/pprof) run concurrently under one signal context, so either
-half failing tears the other down.
+A Kafka worker draining `tasks.events` from [`services/tasks`](../tasks).
+The consumer and [`libs/httpx`](../../libs/httpx) admin server run under one
+signal context; either failing stops the other.
 
 ## What it does with an event
 

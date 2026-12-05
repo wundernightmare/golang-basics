@@ -10,16 +10,9 @@ import (
 	"time"
 )
 
-// LogLevel is the runtime-adjustable minimum level of a logger built by
-// [NewLogger]. The admin listener drives it (PUT /admin/log-level) so an
-// operator can turn debug on for one pod without a redeploy; the change is
-// always temporary — [LogLevel.Set] takes a TTL after which the level reverts
-// to the base level the service was configured with — because a debug level
-// left on by accident is how a disk fills up at 3 a.m.
-//
-// Records emitted under a context marked by [WithDebugLogging] bypass the
-// level entirely (see [Config].DebugToken), so a single request can be
-// debugged without touching this at all.
+// LogLevel adjusts a NewLogger level at runtime through /admin/log-level.
+// Temporary changes revert after their TTL. [WithDebugLogging] bypasses level
+// checks for one unit of work.
 type LogLevel struct {
 	base slog.Level
 
@@ -55,12 +48,9 @@ func (l *LogLevel) Level() (slog.Level, time.Time) {
 	return l.lv.Level(), l.expires
 }
 
-// Set switches the logger to level. With ttl > 0 the level reverts to
-// [LogLevel.Base] once ttl elapses; ttl <= 0 keeps it until the next Set or
-// [LogLevel.Reset]. PUT /admin/log-level never passes 0 — it caps every
-// change at Config.LogLevelMaxTTL — but a service may (and Reset, which
-// DELETE calls, does: the base level has nothing to revert to). Returns the
-// level that was in effect before.
+// Set switches level and returns the previous one. Positive ttl reverts to
+// Base; nonpositive values persist until Set or Reset. The admin endpoint caps
+// ttl at Config.LogLevelMaxTTL.
 func (l *LogLevel) Set(level slog.Level, ttl time.Duration) (previous slog.Level) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

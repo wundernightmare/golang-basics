@@ -13,17 +13,9 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// Metrics owns a private Prometheus registry plus the standard HTTP request
-// metrics. Each [Server] gets its own Metrics, so multiple servers in one
-// process never fight over the global default registry. Libraries expose a
-// prometheus.Collector (pgx pool stats, cache hit/miss, Kafka lag, …) that the
-// service registers here, so one /metrics scrape carries everything.
-//
-// Metrics are Prometheus-native by design: the workspace pulls (scrapes) its
-// metrics and pushes only traces through OpenTelemetry. The OTel instrumentation
-// libraries the data libs use (otelpgx, kotel, valkeyotel) emit their metrics to
-// the OTel meter, which stays a no-op here — the equivalent signals are the
-// libs' own collectors.
+// Metrics owns a server's private Prometheus registry and HTTP metrics.
+// Register library collectors here to expose them on the same endpoint.
+// OpenTelemetry is used for traces, not metrics.
 type Metrics struct {
 	Registry *prometheus.Registry
 	reqTotal *prometheus.CounterVec
@@ -61,28 +53,10 @@ var schedLatencies = collectors.GoRuntimeMetricsRule{Matcher: regexp.MustCompile
 //	background_panics_total{task}                     panics recovered in a background task ([Server.Guard])
 //	log_dropped_total{level}                          records dropped by log sampling (only when log is a [NewLogger] logger with sampling on)
 //
-// [NewServer] registers the rest of what a server exports on the same
-// registry: the health-check metrics ([Health.Collectors]),
-// http_rate_limited_total{scope} (requests answered 429 by the server's own
-// limit, only with HTTP_RATE_LIMIT / HTTP_RATE_LIMIT_PER_CLIENT) and
-// diag_dumps_total{kind,result} (diagnostics.go).
-//
-// The names are the workspace's metrics contract, shared with nodejs-basics.
-// route is the matched route template ("/tasks/{id}"), never the raw URL
-// ("unmatched" when none matched), method is one of the standard methods or
-// "_OTHER", and status is the code sent — 499 when the client went away
-// first — so no client can grow the series. build_info carries no service
-// label (the scrape config attaches it) and no Go version (go_info has it).
-// Request and response sizes are not measured: no alert or panel reads them,
-// and a histogram per route costs more series than the rest together. When
-// the request's span is sampled, the counter and the latency histogram carry
-// its trace_id as an exemplar, which is how a dashboard jumps from "p99
-// spiked here" to one trace of it.
-//
-// The Go collector adds one runtime/metrics series to its defaults:
-// go_sched_latencies_seconds, the time a runnable goroutine waited for a
-// thread — Go's counterpart of Node's event-loop delay, read by the runtime
-// dashboard.
+// [NewServer] also registers health, rate-limit, and diagnostics collectors.
+// Labels use bounded values: route templates, standard methods or "_OTHER",
+// and response status (499 for client disconnects). Sampled request metrics
+// carry trace exemplars. The Go collector includes go_sched_latencies_seconds.
 func NewMetrics(build BuildInfo, log *slog.Logger) *Metrics {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(

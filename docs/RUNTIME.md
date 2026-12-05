@@ -1,13 +1,8 @@
 # Go runtime settings in a container
 
-What a service needs from `GOMAXPROCS`, `GOMEMLIMIT` and their neighbours,
-and why none of them is written in a manifest here.
-
-**The rule:** runtime settings that depend on the container's resources are
-derived from the container at run time, never from the chart. A
-VerticalPodAutoscaler rewrites requests and limits at admission (or in place);
-an environment variable written next to them does not follow, and a stale
-`GOMEMLIMIT` above the new limit is an OOM kill waiting for a traffic spike.
+**The rule:** derive runtime settings from live container resources, not the
+chart. Autoscalers can change those resources without changing environment
+variables; a stale `GOMEMLIMIT` can then cause an OOM kill.
 
 | Setting | Who sets it | In a manifest |
 | --- | --- | --- |
@@ -32,13 +27,10 @@ they stay right whatever the autoscaler does to the pod.
 
 ## Memory limit — the one that matters
 
-Without a limit the collector knows nothing about the container: it lets the
-heap grow to twice the live data (`GOGC=100`) even when that crosses the
-cgroup limit, and the kernel kills the process although most of that memory
-was garbage. With a limit the collector runs more often as the heap
-approaches it. It is a soft limit: a process whose *live* data does not fit
-still dies, only later and after burning CPU on collection (the runtime caps
-that at about half of the CPU time, so it degrades instead of stalling).
+Without a limit, the heap can grow past the cgroup limit even when most of it
+is garbage. A limit increases collection frequency as the heap approaches it.
+It remains soft: live data that does not fit still kills the process after
+heavy collection.
 
 The runtime has no automation for this, unlike `GOMAXPROCS`. `libs/httpx`
 does it:
@@ -127,12 +119,10 @@ memory, nothing on the request path.
 | `system` | also the runtime's own goroutines | exit 2 |
 | `crash` | as `system` | aborts with SIGABRT: a core dump if the node allows one |
 
-Why `all`: a crash is rarely explained by the one goroutine that tripped —
-the other side of the deadlock, the worker that held the lock, the request
-that was in flight are in the other stacks, and the process is gone before
-anyone can ask for a profile.
+`all` includes the goroutines involved in deadlocks and in-flight work, not only
+the goroutine that panicked.
 
-What it costs at the moment of the crash, to be honest about it:
+Costs at crash time:
 
 - log volume: a few hundred bytes per goroutine. Ten thousand goroutines are
   a few megabytes on stderr, once, as plain text rather than JSON lines;

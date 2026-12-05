@@ -1,30 +1,8 @@
-# gremlins — mutation testing of the two-level cache: the envelope, the
-# deadlines (fresh / stale / expired / stale-if-error), what L1 accepts.
-#
-#   just mutate libs/tiercache
-#
-# Run it through scripts/mutate.sh (`just mutate` and CI do), never bare: see
-# the script for why a bare `gremlins unleash` reports every mutant killed.
-# The oracle is the unit layer (`-short`): a mutant only a container-backed
-# test would kill is logic the unit tests do not pin down.
-#
-# Thresholds fail the run (exit 11) when the suite lets too many mutants live.
-# Efficacy = killed / (killed + lived); mutant coverage = mutants any test
-# reaches. Ratchet them up when the numbers improve, never down without a
-# reason in the commit message.
-#
-# Reading a run:
-#   - NOT COVERED here is a gremlins limitation, not untested code: Go's
-#     cover profile has no block for a `case` expression or a const.
-#   - Known survivors, all equivalent — anything else is a gap:
-#       cache.go       cap(*buf) <= 2*MaxEntry()   (which buffers are pooled: speed only)
-#                      nowMs < heldHard, < heldSoftMs, hardMs > limitMs
-#                                                  (resolve / staleFallback read the wall clock:
-#                                                   the equal millisecond is not reachable; the
-#                                                   same comparisons are exact in usable(), which
-#                                                   takes the time and is tested to the millisecond)
-#   - TIMED OUT is a kill: the unit tests run in synctest bubbles, where a
-#     lookup that never answers is a deadlock the run waits out.
+# Mutation tests for cache envelopes, deadlines, and L1 acceptance. Run just
+# mutate libs/tiercache through scripts/mutate.sh with unit tests (-short).
+# Accepted survivors affect buffer-pooling performance or unreachable wall-clock
+# equality. Synctest deadlocks count as kills. Gremlins may miss case expressions
+# and constants. Raise thresholds as results improve; never lower without reason.
 unleash:
   workers: 4
   timeout-coefficient: 8

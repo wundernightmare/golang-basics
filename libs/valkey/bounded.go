@@ -12,32 +12,15 @@ import (
 // explicitly so the guard below and the library agree on it).
 const blockingPipeline = valkeygo.DefaultBlockingPipeline
 
-// UPSTREAM-WORKAROUND(valkey-go ≤ 1.0.79): the whole type
-// (docs/UPSTREAM-WORKAROUNDS.md).
+// UPSTREAM-WORKAROUND(valkey-go ≤ 1.0.79): docs/UPSTREAM-WORKAROUNDS.md.
 //
-// bounded makes Config.PoolSize a bound that holds. The library's own pool
-// counter does not: a caller whose context ends while it waits for a
-// dedicated connection — or that arrives with a context already ended — is
-// handed a placeholder that was never counted, and returning it decrements
-// the pool's size all the same (pool.Acquire / Store).
-// Every such caller raises the effective limit by one for the life of the
-// client, so under the very overload the limit exists for — callers timing
-// out in the queue — it stops limiting.
-// TestUpstreamPoolLimitLeaksOnACancelledWaiter pins that behaviour; when it
-// fails after an upgrade, this type can go.
+// valkey-go miscounts dedicated connections when a waiter's context ends,
+// permanently weakening its pool limit. bounded uses a semaphore to prevent
+// library queueing and enforce Config.PoolSize. Pipelined commands bypass it.
+// TestUpstreamPoolLimitLeaksOnACancelledWaiter detects when this can be removed.
 //
-// The guard is a semaphore in front of everything that takes a dedicated
-// connection: at most PoolSize callers are inside the library's pool at
-// once, so it never has a queue to mis-count, and a caller waits here
-// instead, leaving when its context ends. Ordinary pipelined commands pass
-// straight through.
-//
-// DoStream / DoMultiStream are refused ([ErrStreamUnsupported]): they hold
-// a connection of the library's second pool — same size, same flaw — until
-// the caller drains the returned stream, which is a struct this wrapper can
-// neither wrap nor observe, so it could not tell when to free the slot.
-// Passing them through would leave a second, leaking PoolSize next to the
-// one enforced here.
+// Streaming calls are rejected because their separate pool and caller-held
+// connections cannot be bounded here.
 type bounded struct {
 	valkeygo.Client
 

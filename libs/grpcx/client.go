@@ -47,17 +47,10 @@ func WithPropagator(p propagation.TextMapPropagator) Option {
 	return func(o *options) { o.prop = p }
 }
 
-// WithDialOptions appends dial options to every target's connection, after
-// the ones built from its config — so they win where gRPC lets the last one
-// win: transport credentials (mTLS), a custom dialer.
-//
-// An interceptor given with grpc.WithChainUnaryInterceptor /
-// WithChainStreamInterceptor runs inside the package's own: after the
-// breaker admitted the call, under the target's deadline, and what it
-// returns is what the breaker and the metrics see — so one that refuses a
-// call itself returns [LocalRejection]. One given with
-// grpc.WithUnaryInterceptor / WithStreamInterceptor runs outside all of
-// that (gRPC puts it first), and sees the calls the breaker rejects.
+// WithDialOptions appends options after configured ones. Chain interceptors run
+// inside breaker and deadline handling and should return [LocalRejection] for
+// their own refusals. Non-chain interceptors run outside and observe rejected
+// calls too.
 func WithDialOptions(opts ...grpc.DialOption) Option {
 	return func(o *options) { o.dial = append(o.dial, opts...) }
 }
@@ -226,11 +219,9 @@ func (c *Client) BreakerState(target string) (resilience.State, error) {
 // Registry is the private metrics registry, or nil under [WithRegisterer].
 func (c *Client) Registry() *prometheus.Registry { return c.reg }
 
-// Close closes every connection and takes the metrics off a registerer given
-// with [WithRegisterer], so a new client can be built on it. Calls in flight
-// fail with Canceled — gRPC has no client-side drain — so close after
-// whatever makes the calls has stopped; a call started later fails with
-// [ErrClosed]. Safe to call more than once.
+// Close closes connections and unregisters external metrics. In-flight calls
+// fail with Canceled and later calls with [ErrClosed]. Close is idempotent;
+// stop callers first because gRPC has no client-side drain.
 func (c *Client) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -15,22 +15,10 @@ import (
 	"time"
 )
 
-// Runtime tuning. A service gets its Go runtime settings from the container
-// it actually runs in, not from the manifest: an autoscaler (VPA) changes the
-// container's resources, and a GOMEMLIMIT written next to them in a chart is
-// then wrong in the dangerous direction. docs/RUNTIME.md has the reasoning.
-//
-//   - GOMAXPROCS is left to the runtime: since Go 1.25 it follows the cgroup
-//     CPU limit by itself, and keeps following it.
-//   - The memory limit has no such automation, so [Server.Run] sets it to
-//     RUNTIME_MEMORY_LIMIT_RATIO of the cgroup memory limit and re-reads the
-//     cgroup every RUNTIME_MEMORY_LIMIT_REFRESH (an in-place resize changes
-//     the limit without a restart). A GOMEMLIMIT in the environment wins: the
-//     operator said what they want.
-//   - RUNTIME_TRACEBACK is the first thing tuneRuntime applies, ahead of the
-//     memory limit. [Server.Run] calls tuneRuntime after it has bound the
-//     listeners: a crash earlier than that prints at the GOTRACEBACK of the
-//     environment (docs/RUNTIME.md).
+// Runtime settings follow live cgroup limits so resource resizing needs no
+// manifest update. Go manages GOMAXPROCS. [Server.Run] periodically derives the
+// memory limit from RUNTIME_MEMORY_LIMIT_RATIO unless GOMEMLIMIT overrides it,
+// and applies RUNTIME_TRACEBACK after listeners bind. See docs/RUNTIME.md.
 
 const (
 	// cgroup v1 reports "no limit" as a page-rounded MaxInt64; nothing real

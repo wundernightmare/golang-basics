@@ -1,14 +1,6 @@
-# A broker that accepts only SASL_SSL — SCRAM-SHA-512 over TLS with a private
-# CA — to try the client settings against before a real cluster:
-#
-#   just kafka-sasl-ssl-up       # gen-certs.sh + this file
-#   just kafka-sasl-ssl-down
-#
-# One listener, localhost:29094 (the nodejs-basics example uses 29095, so both
-# run side by side). It is advertised as localhost: clients run on the host.
-# Users: `app` (ACLs on every topic and group, idempotent writes) and `admin`
-# (superuser, used only by the init container). The passwords are the
-# example's, not secrets.
+# Local SCRAM-SHA-512/TLS broker with a private CA, exposed as localhost:29094.
+# Use just kafka-sasl-ssl-up and just kafka-sasl-ssl-down. app has topic/group
+# ACLs; admin is only for initialization. Example passwords are not secrets.
 name: golang-basics-kafka-sasl-ssl
 
 services:

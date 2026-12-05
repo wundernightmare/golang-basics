@@ -1,44 +1,12 @@
-# OpenTelemetry Collector — the single endpoint every service exports traces to.
+# Trace-only collector: OTLP/HTTP :4318, metrics :8888, health :13133.
+# Tail sampling waits OTEL_TAIL_DECISION_WAIT, then retains traces with errors,
+# latency above OTEL_TAIL_SLOW_THRESHOLD_MS, or debug.subject, plus
+# OTEL_TAIL_SAMPLING_PERCENTAGE of others. Policies are OR-ed.
 #
-#   :4318  OTLP over HTTP — libs/otelx's only transport
-#          (*_OTEL_EXPORTER_OTLP_ENDPOINT=otel-collector:4318 in containers,
-#           localhost:4318 from the host; *_OTEL_EXPORTER_OTLP_INSECURE=true
-#           because this collector is plaintext)
-#   :8888  the collector's own Prometheus metrics (scraped by VictoriaMetrics)
-#   :13133 health_check extension
-#
-# Traces only. Metrics are Prometheus-only — VictoriaMetrics scrapes /metrics
-# on the admin ports, nothing is pushed over OTLP — and logs are stdout →
-# Vector → Loki, so there is no metrics or logs pipeline here.
-#
-# Tail sampling happens here: the collector holds every span of a trace for
-# OTEL_TAIL_DECISION_WAIT, then keeps the whole trace or drops it.
-#
-#   kept, always : a trace with a span in status ERROR
-#                  a trace longer than OTEL_TAIL_SLOW_THRESHOLD_MS
-#                  a trace with the span attribute debug.subject (any value) —
-#                  what a service sets for a tenant or a user under investigation
-#   kept, a share: OTEL_TAIL_SAMPLING_PERCENTAGE percent of everything else
-#
-# Policies are OR-ed: one "keep" is enough. Two rules follow from deciding
-# after the fact:
-#
-#   1. The collector only sees what the services send. Tail sampling needs
-#      head sampling at 1.0 in the services (*_OTEL_TRACES_SAMPLER_RATIO, the
-#      default): at a lower ratio an error trace the SDK did not sample never
-#      arrives, and no policy here can bring it back.
-#   2. One collector must see every span of a trace. With several replicas,
-#      put a tier with the loadbalancing exporter (routing_key: traceID) in
-#      front of them; behind a plain load balancer each replica decides on a
-#      fragment of the trace.
-#
-# The knobs are environment variables of the collector process (defaults
-# below; docker/observability.yml passes them through, .env.example lists
-# them). libs/otelx/integration runs this very file in a real collector and
-# asserts each policy.
-#
-# This is also where other production-only concerns go without touching a
-# service: attribute redaction, a second exporter.
+# Services must send all spans (head ratio 1.0). Each collector must receive a
+# whole trace; route replicas by traceID with the loadbalancing exporter.
+# Integration tests execute this file. Metrics use Prometheus and logs use
+# Vector/Loki, not OTLP.
 
 receivers:
   otlp:

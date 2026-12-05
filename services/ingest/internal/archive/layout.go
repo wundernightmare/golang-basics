@@ -1,6 +1,4 @@
-// Package archive is the S3 side of the ingest service: where objects live
-// (this file), and the writer that turns accepted events into them
-// (writer.go).
+// Package archive defines S3 object layout and event batch writing.
 //
 // Layout, under an optional prefix:
 //
@@ -15,12 +13,8 @@
 // coordination between writers: any number of pods write into the same hour
 // under names that cannot collide.
 //
-// A raw name is <unix ms>-<writer>-<seq>: the flush time first so a listing
-// is in time order, then the writer — a random id drawn once per process, not
-// the pod name, because a restarted container keeps the pod name while its
-// sequence starts again — then that writer's batch number. The name is fixed
-// before the first put attempt, so repeating a put whose answer was lost
-// replaces the object instead of adding a second one.
+// Raw names sort by flush time, then process-random writer ID and sequence.
+// Random IDs avoid reuse after restart; stable names make retries idempotent.
 package archive
 
 import (

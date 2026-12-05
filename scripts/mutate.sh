@@ -1,28 +1,11 @@
 #!/usr/bin/env bash
-# mutate.sh — mutation testing (gremlins) of one module.
-#
-#   scripts/mutate.sh [MODULE] [OUT.json] [gremlins unleash flags…]
-#                                             # default: libs/resilient-http-client
-#
-# Scope and thresholds are the module's .gremlins.yaml. This wrapper exists
-# because gremlins tests each mutant in a copy of the module directory alone,
-# somewhere under $TMPDIR — where neither go.work nor a `replace … => ../x`
-# of go.mod resolves. Left alone, the copy does not build, `go test` exits 1,
-# and gremlins books that as KILLED: every mutant "dies", efficacy reads 100 %
-# and the thresholds can never fail. So:
-#
-#   1. the run uses a go.mod whose local replaces are absolute (-modfile),
-#      with GOWORK=off, so the copy builds wherever it lands;
-#   2. the suite must first pass in such a copy — if it does not, the script
-#      stops instead of letting gremlins report a meaningless score.
-#
-# -count=1: the per-mutant timeout is derived from the initial coverage run,
-# so a cached run would time every mutant out.
-#
-# -short: the oracle is the unit layer. A mutant costs one run of the suite,
-# so the container-backed tests of a module (libs/tiercache: Valkey,
-# Toxiproxy) would turn minutes into hours — and a mutant only they kill is
-# logic the unit tests do not pin down, which is the gap this run is for.
+# Usage: scripts/mutate.sh [MODULE] [OUT.json] [gremlins flags…]
+# Defaults to libs/resilient-http-client; policy comes from .gremlins.yaml.
+# Gremlins copies modules to a temporary directory where workspace and relative
+# replacements fail and build errors look like kills. This wrapper uses absolute
+# replacements with GOWORK=off and verifies the copy before testing mutants.
+# -count=1 avoids cached timing; -short keeps per-mutant runs fast and exposes
+# behavior not pinned by unit tests.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

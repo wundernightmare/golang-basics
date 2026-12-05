@@ -41,24 +41,12 @@ func ReadFile(path string) (String, error) {
 	return New(value), nil
 }
 
-// CertPool reads the other file a pod mounts next to its secrets: a PEM
-// bundle of the certificate authorities that sign a dependency's certificate.
+// CertPool reads a PEM CA bundle. The pool contains only its certificates;
+// system roots are used only when no file is configured.
 //
-// The pool holds those certificates and nothing else. A CA file is a
-// statement of whom to trust for that dependency — the system roots are what
-// a client uses when there is no such file, not something the file adds to:
-// that is what librdkafka's ssl.ca.location and the OpenTelemetry SDK's
-// OTEL_EXPORTER_OTLP_CERTIFICATE mean, so every client configured from this
-// repository means it too.
-//
-// The file is read whole or not at all. A damaged block is
-// [ErrMalformedBundle] even when other certificates in the file are sound: a
-// bundle that holds the outgoing and the incoming authority would otherwise
-// load with one of them, and fail when the dependency switches to the other.
-// Text outside the blocks and blocks of another type (a private key) are
-// passed over; a file with no certificate at all is [ErrNoCertificate]. A
-// certificate is not required to be an authority, so a self-signed leaf can
-// be pinned.
+// Any damaged block returns [ErrMalformedBundle], preventing partial trust
+// during CA rotation. Non-certificate content is ignored; no certificates
+// returns [ErrNoCertificate]. Self-signed leaf certificates may be pinned.
 func CertPool(path string) (*x509.CertPool, error) {
 	rest, err := os.ReadFile(path) //nolint:gosec // G304: the path is operator-supplied configuration, not user input
 	if err != nil {

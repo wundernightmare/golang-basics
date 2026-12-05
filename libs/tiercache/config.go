@@ -8,11 +8,9 @@ import (
 	"github.com/wundernightmare/golang-basics/libs/resilience"
 )
 
-// Config tunes one cache. It carries `env` and `yaml` tags so a service can
-// embed it in its own config (with an envPrefix per cache) and load over
-// [DefaultConfig]. Zero values of the optional fields mean the defaults
-// below — but for breaker.failure_ratio, where 0 means no breaker and the
-// default is DefaultConfig's.
+// Config tunes one cache and loads over [DefaultConfig] with an envPrefix per
+// cache. Zero selects defaults, except breaker.failure_ratio: zero disables the
+// breaker; use DefaultConfig for its default.
 //
 //	TIERCACHE_NAME                 [name]                 metric label, L2 key prefix and channel   (required)
 //	TIERCACHE_MAX_BYTES            [max_bytes]            L1 capacity in bytes                      (default 32 MiB)
@@ -55,17 +53,9 @@ type Config struct {
 	// TombstoneTTL is how long [Cache.Invalidate] keeps L2 fills of the key
 	// refused: a few times the slowest load.
 	TombstoneTTL time.Duration `env:"TIERCACHE_TOMBSTONE_TTL" yaml:"tombstone_ttl"`
-	// Breaker is the L2 circuit breaker (libs/resilience, configured like
-	// every other one): when breaker.failure_ratio of at least
-	// breaker.min_requests L2 calls within breaker.window failed, L2 is
-	// skipped for breaker.open_timeout; then breaker.half_open_probes calls
-	// probe it. [DefaultConfig] has 0.5 of 10 in 10s, 5s, one probe — a
-	// cache wants L2 back soon and has no use for several probes.
-	//
-	// breaker.failure_ratio 0 — the zero Config's — is no breaker, as it is
-	// everywhere ([resilience.BreakerConfig.Enabled]): every lookup then
-	// asks L2 and waits out its deadline while L2 is down. With a ratio
-	// set, each of the other four left at zero takes its default above.
+	// Breaker skips L2 after the configured failure ratio, then probes recovery.
+	// Zero disables it; DefaultConfig enables 0.5 of 10 calls in 10s, a 5s open
+	// timeout, and one probe. Other zero fields take the defaults above.
 	Breaker resilience.BreakerConfig `envPrefix:"TIERCACHE_BREAKER_" yaml:"breaker"`
 	// DisableInvalidation turns the Pub/Sub subscription off: entries then
 	// leave L1 by TTL only.
@@ -152,15 +142,9 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// Remote is the second level: what [Cache] needs from a shared cache server.
-// *valkey.Cache (libs/valkey) implements it, and this module does not import
-// it; every method is expected to carry its own deadline, as that one does
-// (VALKEY_OP_TIMEOUT), and to fail with the context's error on a context
-// that is done — that is how the breaker tells a caller out of time from an
-// L2 that does not answer.
-//
-// Pass a nil Remote — the untyped nil, not a nil *valkey.Cache — to run on
-// L1 and the loader alone.
+// Remote is the shared L2 contract implemented by *valkey.Cache. Methods need
+// their own deadlines and must return context errors so the breaker can separate
+// caller cancellation from L2 failure. An untyped nil disables L2.
 type Remote interface {
 	// Get returns the value at key; a missing key is not an error.
 	Get(ctx context.Context, key string) (value string, found bool, err error)

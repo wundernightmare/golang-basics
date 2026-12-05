@@ -235,20 +235,11 @@ func (f *fixtureSet) terminators() []func(context.Context) error {
 	return out
 }
 
-// Fixture runs a container only one package needs — an HTTP server with a
-// particular configuration, a broker flavour — under the same rules as the
-// shared dependencies: started once per test binary on first use, skipped
-// under -short, required in CI, terminated by [Main]. start returns the
-// value tests use (an address, a struct of them) and the container.
-//
-// start reports a failure by returning the error, together with the container
-// if one was created: that is what gets the container removed and the start
-// retried. A start that fails the test itself (require, t.Fatal) fails every
-// later caller of the fixture and leaves its container behind.
-//
-// The name identifies the fixture within the test binary; asking for it again
-// returns the same value. The container is reachable for [ProxyTo] through
-// [FixtureContainer].
+// Fixture starts one named container per test binary, skipping under -short,
+// requiring CI, and terminating through [Main]. start returns the test value and
+// container. Return errors together with any created container so it can be
+// removed and start retried; failing the test inside start poisons the fixture
+// and leaks its container. [FixtureContainer] exposes it to [ProxyTo].
 func Fixture[V any](tb testing.TB, name string, start func(context.Context) (V, testcontainers.Container, error)) V {
 	tb.Helper()
 

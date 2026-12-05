@@ -11,16 +11,9 @@ import (
 	"pgregory.net/rapid"
 )
 
-// Property tests: instead of an example and its expected answer, a rule that
-// must hold for every sequence of calls — rapid generates the sequences and,
-// when one breaks the rule, shrinks it to the shortest that still does.
-// A failure prints how to replay it (`-rapid.failfile` / `-rapid.seed`).
-
-// -short is how the unit layer runs, and rapid answers it with a fifth of
-// the checks. These properties take milliseconds and their rarer sequences
-// (a result arriving after the breaker tripped, recovered and tripped again)
-// need the full count, so -short gets it too — unless the caller chose a
-// number (-rapid.checks, RAPID_CHECKS).
+// These properties need rapid's full check count even under -short; rare
+// sequences exercise late results across repeated breaker transitions. Explicit
+// -rapid.checks or RAPID_CHECKS still wins.
 func TestMain(m *testing.M) {
 	flag.Parse()
 
@@ -256,19 +249,10 @@ type issued struct {
 	transitions int // state changes seen by the time Allow returned
 }
 
-// The breaker as a state machine. Requests are admitted, finish in any
-// order with any outcome — late, after the breaker has moved on, included —
-// and the clock moves freely. Whatever the sequence:
-//
-//   - the state only moves closed → open → half-open → {closed, open};
-//   - while open, nothing is admitted before OpenTimeout has passed, and the
-//     first Allow after it is admitted as a probe;
-//   - half-open hands out HalfOpenProbes probe slots in total — a probe that
-//     succeeded keeps its slot, an ignored one gives it back — closes only
-//     after that many probes succeeded, and re-opens only on a probe's failure;
-//   - closed opens only on a failure, with at least MinRequests results in;
-//   - a result that arrives after the breaker changed state changes nothing,
-//     and an ignored result never changes the state.
+// Arbitrary request order, outcomes, and clock movement must preserve legal
+// transitions, open-state rejection, and half-open probe limits. Closing requires
+// every probe to succeed; any probe failure reopens. Late and ignored results
+// never change state.
 //
 //nolint:gocyclo // one state machine: its actions and their checks read together, as the list above
 func TestBreakerIsAStateMachineThatKeepsItsPromises(t *testing.T) {

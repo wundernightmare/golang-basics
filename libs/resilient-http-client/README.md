@@ -1,8 +1,6 @@
 # resilient-http-client
 
-An outbound HTTP client with a resilience policy per logical **target** (a
-dependency). A template library: nothing in this repo imports it yet; copy or
-depend on it when a service calls other services.
+An outbound HTTP client with per-target resilience policies.
 
 One `Client` per process; each request names its target, and the target's
 policy applies:
@@ -67,17 +65,11 @@ shorter than the target's `timeout` must not hide an outage. A 4xx is a
 success for it (429 included: the dependency answered). The caller
 cancelling and local rejections tell it nothing.
 
-**Response body** — an attempt lasts until its body is read to the end or
-closed, and only then does the breaker hear a success. The attempt timeout
-covers the read; a read that fails returns an `*OutboundError`
-(`KindTimeout`, `KindConnection`, `KindCanceled`) and counts for the breaker
-like the same failure before the headers. If the attempt's context ends while
-the caller still holds the body, the breaker hears that too — and the attempt
-is released (bulkhead slot, in-flight count) without waiting for a `Close`
-that may never come: a forgotten body costs one attempt timeout, not a slot
-for the life of the process. A failed body is
-not retried (the response was already handed over), and
-`http_client_requests_total` keeps the outcome known at the headers (`2xx`).
+**Response body** — an attempt completes when the body is read or closed.
+Timeout covers reading; failures return `*OutboundError` and count for the
+breaker. Context expiry releases resources even if the body is never closed.
+Bodies are not retried once returned to the caller, and metrics retain the
+status already received.
 
 An **upgraded connection** (101 Switching Protocols) is the exception. Its
 body is the connection and stays writable; once the protocol has switched the
@@ -97,19 +89,12 @@ slot is released too); a request admitted
 before the breaker opened cannot decide a probe (results carry the generation
 they were admitted in).
 
-**Retries** — only GET, HEAD, OPTIONS, PUT, DELETE, or a request with an
-`Idempotency-Key` header, and only with a replayable body (`GetBody`, which
-`http.NewRequest` sets for in-memory bodies). Retried: timeouts, connection
-errors, 408, 425, 429, 5xx except 501/505. Never: local rejections,
-cancellation, a server certificate the client rejects (unknown authority,
-wrong name, expired — the next attempt would meet the same certificate; it
-still counts against the breaker). The delay is full-jitter backoff or `Retry-After` (seconds or
-HTTP-date), whichever is longer; a `Retry-After` above `retry_max_delay`, or a
-delay past the caller's deadline, ends the retries. The **retry budget** caps
-retries per target at `retry_budget_min_retries + retry_budget_ratio ×
-requests` over a sliding `retry_budget_window`, so an outage cannot multiply
-the load on the dependency. An error the budget refused to retry has
-`OutboundError.RetryBudgetExhausted` set — unlike one whose attempts ran out.
+**Retries** require idempotent methods or `Idempotency-Key` and replayable
+bodies. They cover timeouts, connection errors, 408, 425, 429, and most 5xx,
+but not local rejection, cancellation, or certificate rejection. Backoff uses
+full jitter and `Retry-After`. Attempts stop at configured limits, excessive
+`Retry-After`, budget exhaustion, or caller cancellation. Budget exhaustion sets
+`OutboundError.RetryBudgetExhausted`.
 
 **DNS** — the client has no DNS code: net/http resolves a name once per new
 connection, and what follows from that is tested against a real name server
@@ -180,15 +165,9 @@ targets:
     retry_budget_window: 10s     # 0 = no budget
 ```
 
-**`ca_file`** — a server certificate must chain to the bundle; the system's
-authorities are not consulted for that target. `Validate` reads the file (a
-missing file, a damaged block or no certificate is a configuration error),
-`New` reads it once more and never again: a rotated bundle needs a restart.
-Targets naming the same file share a transport and its connection pool,
-separate from the others', so `max_idle_conns` and the per-host limits count
-per trust store. It does not combine with `WithHTTPClient` (`New` fails):
-there the trust is that client's. There is no key for a client certificate —
-mTLS goes through `WithHTTPClient`.
+**`ca_file`** replaces system roots and is read once by `New`; rotation needs a
+restart. Targets sharing it share a transport and pool limits. It is
+incompatible with `WithHTTPClient`; mTLS uses that option instead.
 
 **`rate_limit` with `timeout: 0`** — the wait for a token is bounded by the
 attempt timeout and the caller's context only. With neither, a request waits
@@ -208,14 +187,11 @@ cfg := Config{HTTPClient: resilient.DefaultConfig()} // preset: see below
 err := httpx.LoadYAML(path, prefix, &cfg)
 ```
 
-**Preset `DefaultConfig()` before loading.** The transport defaults
-(`max_idle_conns_per_host: 32`, the HTTP/2 ping, …) are not struct tags, so
-the loader cannot supply them: without the preset an omitted key is zero —
-net/http's 2 idle connections per host, no health check. Targets default
-themselves either way. Two more things are the service's: call
-`cfg.HTTPClient.Validate()` in its own `Validate` (the loader parses, it does
-not validate; a service that declared no target fails there), and keep per-environment values in that environment's file —
-the client's keys have no environment form.
+**Preset `DefaultConfig()` before loading.** Transport defaults are not struct
+tags, so the loader cannot supply them. Targets still default themselves. Call
+`cfg.HTTPClient.Validate()` in the service's validation; the loader only parses.
+Per-environment values belong in each environment's file because these keys
+have no environment form.
 
 An undeclared target name is an error at `Send` — there is no lazily created
 fallback policy.

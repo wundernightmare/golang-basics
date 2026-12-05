@@ -1,13 +1,8 @@
 # grpcx
 
-Outbound gRPC connections with a resilience policy per logical **target** (a
-dependency) — the gRPC counterpart of
-[`resilient-http-client`](../resilient-http-client). A template library:
-nothing in this repo imports it yet.
-
-It is **wiring, not a client of its own**. grpc-go already implements most of
-the policy; this package configures it from one YAML shape and adds what
-grpc-go has no answer for:
+Outbound gRPC connections with per-target resilience policies, the counterpart
+of [`resilient-http-client`](../resilient-http-client). The package configures
+grpc-go rather than reimplementing it:
 
 | Concern | Implementation |
 | --- | --- |
@@ -54,10 +49,9 @@ are gRPC statuses as well:
 
 ## Semantics
 
-**Order of a call** — the interceptor admits the call (breaker), puts it
-under the default deadline and counts it; below it gRPC makes the attempts. So the
-breaker and `grpc_client_requests_total` see a call **once**, after its
-retries; `grpc_client_retries_total` counts the attempts after the first.
+**Order of a call** — the interceptor applies the breaker and deadline before
+gRPC retries. The breaker and `grpc_client_requests_total` see one call after
+retries; `grpc_client_retries_total` counts later attempts.
 
 **Breaker** — counts `Unavailable`, `DeadlineExceeded`, `Internal`, `Unknown`
 and `DataLoss` as failures. `DeadlineExceeded` includes the caller's own
@@ -71,41 +65,23 @@ codec of yours) is recorded as a failure, so a probe never keeps its slot, and
 counted with `outcome="unknown"` — it ended with no status. The panic itself
 goes on to the caller.
 
-**Your interceptors** (`WithDialOptions`) — one added with
-`grpc.WithChainUnaryInterceptor` / `WithChainStreamInterceptor` runs
-**inside** the policy: after the breaker admitted the call, under the
-target's deadline, and what it returns is what the breaker and the metrics
-see. One added with `grpc.WithUnaryInterceptor` / `WithStreamInterceptor`
-runs **outside** (gRPC puts it first): no target deadline yet, and it sees the
-calls the breaker rejects. An inside interceptor that refuses a call itself —
-a rate limiter, a bulkhead — returns
-`grpcx.LocalRejection(codes.ResourceExhausted, "…")`: the caller gets that
-status (and `errors.Is(err, grpcx.ErrLocalRejection)`), `outcome` is its
-code, and the breaker ignores the call. A plain `errors.New` there would
-count against the dependency.
+**Your interceptors** (`WithDialOptions`) — chain interceptors run inside the
+policy after breaker admission and the target deadline. Non-chain interceptors
+run outside it and observe rejected calls. Local refusals should return
+`grpcx.LocalRejection(code, message)` so the breaker ignores them instead of
+counting dependency failures.
 
-**Streams** — a stream is one call, settled when it **ends**: the server's
-status (`io.EOF` is OK), the single response of a client-streaming call, or
-the caller's context ending first. A message on a stream decides nothing. A
-caller that stops reading must cancel its context (gRPC's own rule) — that is
-when an abandoned stream reports, and until then a half-open probe keeps its
-slot. gRPC retries a stream only until the server's first message.
-`timeout` is the deadline of the **whole stream**, not of a message: a stream
-meant to stay open, or a reader slower than the timeout, needs `timeout: 0`
-on its target (or its own deadline) — otherwise it is cut mid-way with
-`DeadlineExceeded` and the breaker counts a failure. That failure is reported
-by the stream's next `RecvMsg`, not when the deadline passes: gRPC ends the
-stream at once, but a caller that is not reading then (and has not cancelled
-its context) leaves the call out of the breaker and the metrics until it
-reads again.
+**Streams** count as one call when they end. Individual messages have no
+breaker outcome. `timeout` covers the whole stream; long-lived streams need
+`timeout: 0` or a longer caller deadline. Cancellation by the caller is ignored,
+but deadline expiry is a failure reported by the next `RecvMsg`. Until then, an
+unread stream keeps its probe and metrics open. gRPC retries only before the
+first message.
 
-**Retries** — only the codes in `retry_codes` (default `UNAVAILABLE`), at
-most 5 attempts (grpc-go's own cap; a larger value is rejected, not clamped).
-gRPC does not know which methods are idempotent: when a retried code can mean
-"partly done", list the safe ones in `retry_methods`. There is no per-attempt
-timeout in grpc-go — `timeout` bounds the whole call. Retry throttling: a
-failed call takes a token, a successful one returns `token_ratio`, and
-retries stop while the bucket is at most half full.
+**Retries** cover only `retry_codes`, capped at five attempts. List safe methods
+in `retry_methods` when a retry could repeat side effects. `timeout` covers the
+whole call. Throttling spends tokens on failures, returns `token_ratio` on
+success, and stops below half capacity.
 
 Two things the integration suite pins about retries on a real network:
 
@@ -134,28 +110,15 @@ a call until its deadline; with `keepalive_time: 10s` and
 `keepalive_timeout: 1s` the call fails as `Unavailable` after about eleven
 seconds.
 
-**DNS** — a `dns:///name:port` target is resolved by gRPC's resolver: when
-the channel is built, and again only when a connection fails. Tested against
-a real name server (`dns_test.go`):
+**DNS** resolves at channel creation and after connection failure. `NXDOMAIN`
+and `SERVFAIL` produce `Unavailable` and count as breaker failures; the resolver
+retries with backoff. An unresponsive server can delay resolution for 30 seconds,
+so the target needs a context `timeout`.
 
-- A name that does not resolve (`NXDOMAIN`, `SERVFAIL`) fails a call with
-  `Unavailable` at once — a breaker failure. The resolver retries on its own,
-  backing off from one second, so a name that appears is found without a
-  call to trigger it; `wait_for_ready` holds a call until then.
-- A name server that does not answer: gRPC gives a lookup 30 seconds, and a
-  call made before the first answer waits for it. `timeout` bounds that wait
-  (`DeadlineExceeded`, a breaker failure) — it is set as the context deadline
-  of every call for exactly this case. With `timeout: 0` and no deadline of
-  the caller's, such a call waits the 30 seconds.
-- **A live connection never asks again**, and no timer does either. After a
-  record moves, calls keep going to the old address for as long as that
-  server keeps the connection. The new address is found when the connection
-  fails — and no sooner than 30 seconds after the previous answer (gRPC's
-  floor between two resolutions; `resolver/dns.SetMinResolutionInterval`,
-  process-wide, before the first channel). A server that goes away right
-  after a channel resolved it is `Unavailable` for up to that long. Retire a
-  server with a drain (`MaxConnectionAge` on the server sends GOAWAY, and the
-  client re-resolves) and keep the old address answering meanwhile.
+A live connection is not re-resolved after a record changes. The new address is
+used only after connection failure and gRPC's minimum resolution interval (30s
+by default). Drain old servers with `MaxConnectionAge` and keep their addresses
+available during transition.
 
 **Gateways** — when an HTTP proxy answers instead of the service, grpc-go
 maps its status: 502, 503, 504 and 429 become `Unavailable` (retried, a

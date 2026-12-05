@@ -1,6 +1,5 @@
-// Package resilient is an outbound HTTP client with a resilience policy per
-// logical target (a dependency): a per-attempt timeout, a rate limiter, a
-// bulkhead (fixed concurrency cap), a circuit breaker and budgeted retries.
+// Package resilient provides per-target HTTP timeouts, rate limits,
+// concurrency limits, circuit breaking, and budgeted retries.
 //
 // One [Client] serves the whole process. Each request names its target:
 //
@@ -19,27 +18,20 @@
 //
 // # Order of an attempt
 //
-// The per-attempt timeout starts, then the breaker admits (or rejects), the
-// rate limiter and the bulkhead are waited on — within the timeout — and the
-// request is sent through an otelhttp transport (traceparent injected, client
-// span "METHOD target"). The caller's context is the overall deadline.
+// The caller's context bounds the whole request. Each attempt has its own
+// timeout covering breaker admission, limiter and bulkhead waits, tracing,
+// transmission, and reading or closing the response body.
 //
-// # What counts as a failure
+// # Failures
 //
-// The breaker counts 5xx, attempt timeouts and connection errors — before the
-// response headers or while the body is read: an attempt lasts until its
-// body is read to the end or closed. It also counts the caller's own deadline
-// passing while the request is with the dependency. A 4xx is an answer — a
-// success for the breaker — including 429, which is retried but says the
-// dependency is up. The caller cancelling and local rejections (rate limit,
-// bulkhead, open breaker, shutdown) tell it nothing. Half-open admits
-// breaker.half_open_probes probes, each identified by the generation it was
-// admitted in; results from earlier generations never decide a probe.
+// The breaker counts 5xx, timeouts, connection errors, and caller deadlines
+// reached at the dependency. It ignores 4xx, caller cancellation, and local
+// rejection; 429 may be retried. Only probes from the current half-open
+// generation affect the breaker.
 //
-// # What it does not do
+// # Limits
 //
-// No response cache, request coalescing, fallbacks, DNS cache or adaptive
-// concurrency. There is no hedging, no per-request policy override, and no
-// retry of non-idempotent requests without an Idempotency-Key. Redirects to
-// another host are refused unless allow_cross_host_redirects is set.
+// No caching, request coalescing, fallbacks, hedging, adaptive concurrency, or
+// per-request policy override. Non-idempotent retries require Idempotency-Key.
+// Cross-host redirects require allow_cross_host_redirects.
 package resilient

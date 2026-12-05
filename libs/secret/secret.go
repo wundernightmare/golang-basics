@@ -29,23 +29,13 @@ const (
 // It never carries the value itself.
 var ErrDecode = errors.New("secret: cannot decode into secret.String")
 
-// String is a secret text value: a password, a token, a key. The zero value
-// is "not set".
+// String is a secret whose zero value is unset. Formatting and marshaling render
+// "[redacted:fingerprint]" or "" when unset; [String.Expose] returns the value.
 //
-// It renders as "[redacted:1a2b3c4d]" — the marker and its
-// [String.Fingerprint] — and an unset one as "", so "unset" stays visible,
-// through fmt, log/slog, encoding/json, YAML and any other
-// [encoding.TextMarshaler] consumer; [String.Expose] returns the value.
-//
-// The value sits behind a pointer on purpose: fmt cannot call methods on an
-// unexported struct field, so a String kept in one would otherwise be printed
-// raw by %v of the enclosing struct. With the pointer fmt prints an address.
-// The price is that == compares identity, not content: compare with
-// [String.Equal] and [String.EqualTo], or reflect.DeepEqual in tests.
-//
-// A String is not a vault: the bytes stay in process memory, a debugger or a
-// reflection walk that follows pointers (go-spew, a test diff) reads them.
-// It guards against the accident, not against the process.
+// The pointer prevents fmt from printing a raw value hidden in an unexported
+// field. Consequently == compares identity; use [String.Equal] or
+// [String.EqualTo]. The plain value remains accessible to debuggers and
+// reflection-based tools.
 type String struct {
 	value *string
 }
@@ -75,13 +65,8 @@ func (s String) Expose() string {
 // panics on a tag with `omitzero`.
 func (s String) IsZero() bool { return s.value == nil }
 
-// Equal reports whether the secret is candidate. It compares the SHA-256
-// digests of the two with [subtle.ConstantTimeCompare], so the answer takes
-// as long whether they differ in the first byte, the last, or in length. Hashing itself
-// takes time proportional to each value's own length (per 64-byte block),
-// which is the one thing timing can still tell. An unset secret equals
-// nothing, the empty string included: no credential must not mean "any
-// credential".
+// Equal compares SHA-256 digests in constant time. Hashing still reveals each
+// value's length. An unset secret matches nothing, including an empty string.
 func (s String) Equal(candidate string) bool {
 	if s.value == nil {
 		return false
@@ -97,16 +82,9 @@ func (s String) Equal(candidate string) bool {
 // String equals nothing, another unset one included.
 func (s String) EqualTo(other String) bool { return s.Equal(other.Expose()) }
 
-// Fingerprint returns the first four bytes of the SHA-256 of the secret, in
-// hex ("" when unset) — what `printf %s "$SECRET" | sha256sum | cut -c1-8`
-// prints. It tells whether a secret changed across a rotation, or whether two
-// instances hold the same one, without showing it.
-//
-// It is unsalted on purpose: salted, it could not be compared between
-// processes. The cost is that 32 bits of a digest confirm an offline guess,
-// so a fingerprint in a log makes a weak, guessable password checkable
-// against a dictionary. For generated tokens and keys that is no information
-// at all; a human-chosen password should not be a service secret anyway.
+// Fingerprint returns eight lowercase hex digits of the secret's SHA-256, or
+// "" when unset. The unsalted fingerprint supports comparison across processes
+// but can confirm offline guesses of weak passwords.
 func (s String) Fingerprint() string {
 	if s.value == nil {
 		return ""
@@ -141,19 +119,12 @@ func (s String) Format(state fmt.State, verb rune) {
 // LogValue implements [slog.LogValuer].
 func (s String) LogValue() slog.Value { return slog.StringValue(s.String()) }
 
-// MarshalText implements [encoding.TextMarshaler] — what encoding/json and
-// YAML render a String with. It is redacted too: a config that is marshalled
-// is a config that is about to be shown. The output therefore does not
-// round-trip; to write a secret out, write [String.Expose].
+// MarshalText returns the redacted rendering for JSON and YAML. It does not
+// round-trip; serialize [String.Expose] only when plain output is intentional.
 func (s String) MarshalText() ([]byte, error) { return []byte(s.String()), nil }
 
-// UnmarshalText implements [encoding.TextUnmarshaler] — what encoding/json,
-// caarlos0/env (envDefault included), flag.TextVar and a YAML library
-// without [String.UnmarshalYAML] read a String through. The text is taken as
-// is, surrounding whitespace included, with one exception: text that is
-// exactly a rendering — "[redacted:" + eight hex digits + "]" — is
-// [ErrDecode]. That is a marshalled config read back, and the marker would
-// otherwise be sent as the credential.
+// UnmarshalText accepts text unchanged, except an exact redacted rendering,
+// which returns [ErrDecode] instead of later being used as a credential.
 func (s *String) UnmarshalText(text []byte) error {
 	read, err := parse(string(text))
 	if err != nil {
@@ -185,17 +156,10 @@ func parse(text string) (String, error) {
 	return String{}, fmt.Errorf("%w: the value is a redacted rendering of a secret, not the secret", ErrDecode)
 }
 
-// UnmarshalYAML is what a YAML library calls instead of UnmarshalText when it
-// knows this method (go.yaml.in/yaml v2, v3 and v4 do). It asks the library
-// for the node as a string, so a scalar is taken as its text, and a mapping
-// or a sequence is [ErrDecode], and so is a rendering, as in
-// [String.UnmarshalText]. Through UnmarshalText alone a mapping is no
-// error in v2 and v3 unless the decoder is strict: it is matched against a
-// struct with no exported fields, and the secret stays unset.
-//
-// The library's own error is dropped, not wrapped: goccy/go-yaml v1.19.2
-// quotes the offending lines of the document in it, and a mapping written
-// where a secret belongs is likely to hold the secret.
+// UnmarshalYAML accepts only scalar text and rejects redacted renderings.
+// Decoding directly as text prevents non-strict YAML libraries from silently
+// accepting mappings as an empty struct. Library errors are discarded because
+// they may quote secret document content.
 func (s *String) UnmarshalYAML(unmarshal func(any) error) error {
 	var text string
 
@@ -213,17 +177,9 @@ func (s *String) UnmarshalYAML(unmarshal func(any) error) error {
 	return nil
 }
 
-// DecodeHook is a mapstructure decode hook that turns a string (or []byte)
-// into a [String]. It has the shape of mapstructure.DecodeHookFuncType
-// without importing it; with viper:
-//
-//	err := v.Unmarshal(&cfg, viper.DecodeHook(mapstructure.ComposeDecodeHookFunc(
-//		secret.DecodeHook,
-//		mapstructure.StringToTimeDurationHookFunc(),
-//	)))
-//
-// Values bound for any other type pass through untouched. Text that is a
-// rendering is [ErrDecode], as in [String.UnmarshalText].
+// DecodeHook decodes string and []byte into String with mapstructure's
+// DecodeHookFuncType shape, without importing it. Other target types pass
+// through unchanged; redacted renderings return [ErrDecode].
 func DecodeHook(from, to reflect.Type, data any) (any, error) {
 	if to != reflect.TypeFor[String]() {
 		return data, nil

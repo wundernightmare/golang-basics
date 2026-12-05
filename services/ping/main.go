@@ -1,8 +1,4 @@
-// Command ping is a minimal ping/pong HTTP service built on the shared
-// libs/httpx scaffolding. It demonstrates the "HTTP service" shape of this
-// monorepo (the analogue of an edge crate in the Rust sibling repo): load
-// config, build a server from the common lib, register a couple of routes,
-// and serve with graceful shutdown.
+// Command ping is a minimal HTTP service built on libs/httpx.
 package main
 
 import (

@@ -1,23 +1,8 @@
 #!/usr/bin/env bash
-# allure-collect.sh — one Allure results directory from the two kinds of
-# results the test layers produce:
-#
-#   scripts/allure-collect.sh <results-dir> [junit-dir] [native-dir]
-#
-#   junit-dir   (default .reports/junit) JUnit XML, one file per layer × module:
-#               gotestsum for the unit and integration layers, schemathesis.
-#               Allure imports it as is — a name, a status, the output.
-#   native-dir  (default .reports/allure-native) Allure's own result files,
-#               one subdirectory per run of a suite that reports natively: the
-#               e2e suite through testo (e2e/report_test.go) — steps, timings,
-#               each service's output as an attachment.
-#
-# A run that reported natively must not be imported from JUnit as well: the
-# report would count every test twice. A native subdirectory <name> that
-# holds results therefore replaces <junit-dir>/<name>.xml (e2e, e2e-franz,
-# e2e-rdkafka — the names the jobs give both). When it holds none — the suite
-# did not build, or died before its first test — the JUnit file is the only
-# record of that and stays in.
+# Usage: scripts/allure-collect.sh <results-dir> [junit-dir] [native-dir]
+# Combines JUnit and native Allure results. A nonempty native directory replaces
+# the same-named JUnit XML to avoid duplicates; an empty one leaves JUnit as the
+# only record of a failed suite.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

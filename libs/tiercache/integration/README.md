@@ -1,10 +1,7 @@
 # tiercache / integration
 
-`tiercache` against a real Valkey through [`libs/valkey`](../../valkey),
-healthy and failing. A Go module of its own, inside `tiercache`'s folder:
-`libs/valkey` with its client, testcontainers, the Docker client and
-Toxiproxy are this module's dependencies and never appear in `tiercache`'s
-`go.mod`.
+`tiercache` against real Valkey through [`libs/valkey`](../../valkey), healthy
+and failing. This separate module keeps test dependencies out of `tiercache`.
 
 ```sh
 just mod libs/tiercache/integration test   # from the repo root; needs Docker

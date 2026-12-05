@@ -14,20 +14,11 @@ import (
 // maxUploadParts is S3's limit on the parts of one multipart upload.
 const maxUploadParts = 10_000
 
-// Upload writes one object of unknown size as a stream: an [io.Writer] that
-// buffers Config.UploadPartBytes and sends each full buffer as a multipart
-// part, so memory stays at one part however large the object grows. An object
-// that never fills a part is stored with a single put instead.
-//
-// The object appears at its key only when [Upload.Close] returns nil — a
-// reader never sees half of it. A failed Write spoils the upload: every later
-// Write and Close returns that error and sends nothing, so a caller that
-// closes unconditionally cannot publish a truncated object. After a failed
-// Write or Close, or instead of Close, call [Upload.Abort] to discard the
-// parts already sent; a process that dies first leaves them for the bucket's
-// "abort incomplete multipart uploads" lifecycle rule.
-//
-// An Upload is not safe for concurrent use.
+// Upload streams an object with one part of memory; small objects use one Put.
+// The object becomes visible only after successful [Upload.Close]. A failed
+// Write prevents later writes and completion. Call [Upload.Abort] after failure
+// or cancellation; lifecycle rules must clean up orphaned parts after a crash.
+// Upload is not safe for concurrent use.
 type Upload struct {
 	client      *Client
 	ctx         context.Context //nolint:containedctx // an io.Writer has no ctx parameter; the upload lives as long as the caller's operation

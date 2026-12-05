@@ -1,9 +1,7 @@
 # resilience
 
-The resilience primitives the outbound clients share —
-[`resilient-http-client`](../resilient-http-client) and [`grpcx`](../grpcx) —
-so "the circuit is open" means the same thing over HTTP and over gRPC. Pure
-logic: no I/O, no metrics, no logging, an injected clock.
+Shared resilience primitives for [`resilient-http-client`](../resilient-http-client)
+and [`grpcx`](../grpcx). Pure logic with injected clocks; no I/O, metrics, or logging.
 
 | Type | What it is |
 | --- | --- |
@@ -65,24 +63,13 @@ A nil `*Breaker` / `*RetryBudget` admits everything: "disabled" needs no
 branch at the call site. What counts as a failure — an HTTP status, a gRPC
 code, a timeout — is the client's decision, not this package's.
 
-`BreakerConfig` is the one way to configure a breaker. Whatever has one has
-a field of that type — `Breaker resilience.BreakerConfig` under
-`envPrefix:"BREAKER_"` / `yaml:"breaker"` — so the HTTP client, the gRPC
-client, the cache and the ingest sinks all read the same five keys under
-their own name (`breaker.failure_ratio`, `…_BREAKER_FAILURE_RATIO`). The
-tags carry no defaults: each owner sets its own policy before loading.
+`BreakerConfig` provides the same five keys under each owner's prefix. Owners
+set defaults before loading. `Validate` reports all invalid values, including
+NaN; `NewBreaker` applies the same validation.
 
-`BreakerConfig.Validate() error` reports every problem at once
-(`errors.Join`), named by key; `NaN` is not a ratio. `NewBreaker` runs it
-and returns its error, so a policy that skipped validation cannot become a
-breaker.
-
-`failure_ratio: 0` means "the breaker is off" for every owner of a
-`BreakerConfig`: `Enabled()` is false, `Validate` accepts it whatever the
-other keys say, and `NewBreaker` returns nil. The zero `BreakerConfig` is
-therefore off. An owner's default ratio lives in what it loads over (a
-preset, an env default) and is not substituted for an explicit 0; an owner
-that cannot run without a breaker rejects a policy that is not `Enabled()`.
+`failure_ratio: 0` disables the breaker: `Enabled` is false and `NewBreaker`
+returns nil. Presets supply defaults without overriding an explicit zero;
+owners that require a breaker reject this configuration.
 
 The clocks are injected and must not be nil; each is read once at
 construction. The sliding windows count the time elapsed since that reading

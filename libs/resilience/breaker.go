@@ -78,24 +78,13 @@ type snapshot struct {
 	openedAt  time.Time
 }
 
-// BreakerConfig is a circuit breaker's policy, and the one way to configure
-// one: whatever has a breaker has a field of this type — conventionally
-//
-//	Breaker resilience.BreakerConfig `envPrefix:"BREAKER_" yaml:"breaker"`
-//
-// — so every breaker in a deployment reads the same keys under its owner's
-// name (breaker.failure_ratio, …_BREAKER_FAILURE_RATIO). There are no
-// defaults in the tags: what a good policy is depends on the call rate, and
-// each owner sets its own before loading ([DefaultBreakerConfig] is the
-// outbound clients').
+// BreakerConfig is the shared breaker policy, conventionally tagged
+// `envPrefix:"BREAKER_" yaml:"breaker"`. Owners supply defaults appropriate to
+// their call rates before loading; [DefaultBreakerConfig] suits outbound clients.
 type BreakerConfig struct {
-	// FailureRatio trips the breaker when failures / requests in the window
-	// reach it, in (0, 1]. 0 = the breaker is off, for every owner of a
-	// BreakerConfig: [BreakerConfig.Enabled] is false, [BreakerConfig.Validate]
-	// accepts it and [NewBreaker] returns nil. An owner's default ratio
-	// therefore lives in what it loads over (a preset, an env default), never
-	// in a substitution for 0; an owner that cannot run without a breaker
-	// rejects a config that is not Enabled.
+	// FailureRatio trips at this failure share in (0, 1]. Zero disables the
+	// breaker: Validate accepts it and NewBreaker returns nil. Owners supply any
+	// default through presets and reject disabled breakers when required.
 	FailureRatio float64 `env:"FAILURE_RATIO" yaml:"failure_ratio"`
 	// MinRequests is the least requests in the window before the ratio is
 	// evaluated (≥ 1 with a breaker).

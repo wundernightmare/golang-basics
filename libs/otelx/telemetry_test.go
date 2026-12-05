@@ -95,7 +95,6 @@ func TestLogsSpansAndMetricsDescribeTheSameRequest(t *testing.T) {
 	requestID := rec.Header().Get(httpx.RequestIDHeader)
 	require.NotEmpty(t, requestID)
 
-	// --- span --------------------------------------------------------------
 	spans := sr.Ended()
 	require.Len(t, spans, 1, "exactly one server span per request")
 	span := spans[0]
@@ -115,7 +114,6 @@ func TestLogsSpansAndMetricsDescribeTheSameRequest(t *testing.T) {
 	assert.Equal(t, codes.Unset, span.Status().Code)
 	assert.Equal(t, "github.com/wundernightmare/golang-basics/libs/httpx", span.InstrumentationScope().Name)
 
-	// --- logs --------------------------------------------------------------
 	lines := buf.Lines(t)
 	require.Len(t, lines, 2, "one handler line + one access-log line")
 	handlerLine, accessLine := lines[0], lines[1]
@@ -138,7 +136,6 @@ func TestLogsSpansAndMetricsDescribeTheSameRequest(t *testing.T) {
 	assert.Equal(t, float64(rec.Body.Len()), accessLine["bytes"])
 	assert.Contains(t, accessLine, "latency_ms")
 
-	// --- metrics -----------------------------------------------------------
 	reg := srv.Metrics.Registry
 	labels := map[string]string{"method": "GET", "route": "/items/{id}", "status": "200"}
 	assert.Equal(t, 1.0, testx.Metric(t, reg, "http_requests_total", labels))

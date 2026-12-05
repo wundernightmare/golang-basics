@@ -18,35 +18,15 @@ type Worker struct {
 	Run  func(ctx context.Context) error
 }
 
-// RunWith runs the server and its workers until ctx is cancelled or one of
-// them fails, and returns the first error.
+// RunWith runs the server and workers until cancellation or failure, returning
+// the first error. The server drains before worker contexts are cancelled so
+// in-flight requests can finish dependent work.
 //
-// It is [Server.Run] plus the shutdown order a service with background work
-// needs: **the server drains first, the workers stop after**. When ctx is
-// cancelled the workers keep running — a request still in flight may be
-// waiting for what one of them does (a batch being written, an outbox row
-// being relayed) — and their context is cancelled only once Run has
-// returned, i.e. after HTTP_SHUTDOWN_DELAY and the drain. Each worker then
-// finishes what it holds and returns; whatever the caller closes afterwards
-// (a producer, a pool) is no longer in use.
-//
-// A worker that returns an error stops the server, which drains as above. So
-// does a worker that panics: every worker runs under [Server.Guard]. A worker
-// that returns nil ends alone — the rest keep running. Once the server has
-// stopped and the workers were told to, a worker's context.Canceled is the
-// answer to that and not a failure: `return ctx.Err()` ends a clean shutdown
-// cleanly.
-//
-// The workers get HTTP_SHUTDOWN_TIMEOUT, counted from the moment they are
-// told to stop, to return. Past it RunWith returns an error that names those
-// still running and leaves them behind: a worker that ignores its context
-// would otherwise hold the process until the supervisor kills it, with the
-// caller's deferred cleanup never run. What the caller closes next may then
-// still be in use by such a worker.
-//
-// A worker that must stop *with* the signal rather than after the drain (a
-// consumer loop: nothing in flight depends on it) does not belong here; run
-// it next to [Server.Run] with the same context instead.
+// Workers run under [Server.Guard]. A nil return stops only that worker; after
+// shutdown, context.Canceled is ignored. Workers must stop within
+// HTTP_SHUTDOWN_TIMEOUT or are named in the error and may outlive RunWith.
+// Workers that must stop before the HTTP drain should instead run beside
+// [Server.Run] with the same context.
 func (s *Server) RunWith(ctx context.Context, workers ...Worker) error {
 	// serving ends when ctx does, or when a worker fails.
 	serving, stopServing := context.WithCancel(ctx)

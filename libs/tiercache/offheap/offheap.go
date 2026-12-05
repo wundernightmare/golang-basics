@@ -1,17 +1,7 @@
-// Package offheap is the L1 of libs/tiercache outside the Go heap
-// (github.com/VictoriaMetrics/fastcache): for a cache large enough that the
-// garbage collector's accounting of it would matter.
-//
-//   - Capacity moves in steps of 32 MiB and is never less: 1 MiB and 33 MiB
-//     mean 32 and 64.
-//   - The memory is mapped outside the heap as entries arrive, up to the
-//     capacity, and is not returned to the system (Reset hands it to the
-//     other off-heap stores of the process). Neither the collector nor the
-//     Go memory limit counts it: subtract it from the container limit
-//     (docs/RUNTIME.md, "Choosing the ratio").
-//   - An entry is at most 65 531 bytes, key and value together.
-//   - What does not fit pushes out the oldest written.
-//   - An index of about 16 bytes per entry is ordinary heap on top.
+// Package offheap implements tiercache L1 with fastcache in 32 MiB increments.
+// Memory is outside the Go heap, is not returned to the OS, and must be included
+// in container budgets. Entries are at most 65531 bytes and evict oldest-first;
+// the on-heap index adds about 16 bytes per entry.
 package offheap
 
 import (
@@ -32,11 +22,8 @@ const MaxEntry = 64<<10 - 5
 
 type store struct{ cache *fastcache.Cache }
 
-// lend is key as a slice over the string's own memory: a read of any key
-// length then costs no allocation. The library copies a key into its ring
-// and neither keeps nor changes the slice — and nothing else may be handed
-// it: a string is immutable, and a write through the slice would be a write
-// into every copy of it.
+// lend exposes immutable string bytes without allocation. The library copies
+// them before retaining or modifying anything; callers must never write them.
 func lend(key string) []byte {
 	return unsafe.Slice(unsafe.StringData(key), len(key)) //nolint:gosec // G103: a read-only view of an immutable string, see above
 }

@@ -1,44 +1,14 @@
-// Package compact merges the many small objects the ingest pods write into a
-// few large ones, hour by hour, and removes duplicate events on the way.
+// Package compact merges closed hours of ingest objects and removes duplicate
+// event IDs within each run. It verifies downloads, streams deduplicated
+// records into multipart parts, writes a manifest, then deletes merged sources.
+// Unreadable objects are quarantined.
 //
-// An hour is compacted once it is closed (see archive.Layout: a fixed delay
-// after it ends). For one hour, a run:
+// The manifest is the commit point. Readers use its parts plus unmerged raw
+// objects, or all raw objects when it is absent. Content-derived part names and
+// orphaned-part cleanup make interrupted runs safe to repeat.
 //
-//  1. lists the raw objects and sets aside those an earlier run already
-//     merged (the manifest's sources);
-//  2. downloads the rest — several at once, consumed in key order — verifies
-//     each completely (zstd, every record's checksum) before using any of
-//     it, and moves an object it cannot read to quarantine/;
-//  3. streams the records, minus events whose id was already seen in this
-//     run, into parts of about PartBytes through multipart uploads: memory is
-//     a few raw objects plus the set of ids, whatever the hour's size;
-//  4. writes the manifest listing the parts and the merged raw objects. This
-//     is the commit: until it exists the hour is simply not compacted, and a
-//     reader uses the raw objects;
-//  5. deletes the merged raw objects and clears them from the manifest.
-//
-// Every step can be repeated. Part names carry a digest of the set of raw
-// objects the run read, so a run that died is redone into the same keys, and
-// a run over a different set (an object arrived late) never touches the
-// parts of another. A crash between 4 and 5 is finished by the next run from
-// the manifest. Parts no manifest refers to — from a run that died before 4
-// and was redone over a different set — are swept once they are old enough
-// that no run can still be writing them.
-//
-// How to read an hour: if compacted/…/_MANIFEST.json exists, the events are
-// its parts plus any raw object not among its sources; otherwise they are the
-// raw objects.
-//
-// Compaction must run as one instance (a one-replica Deployment with the
-// Recreate strategy, or a CronJob with concurrencyPolicy: Forbid): the
-// manifest is read, extended and written back without a lock. Two instances
-// over the same listing are harmless (same keys, same bytes); over different
-// listings the later manifest write wins, which the delete step re-checks
-// before it removes anything.
-//
-// Not deduplicated: an event sent twice into different hours, or into the
-// same hour but merged by different runs. Consumers of the archive
-// deduplicate by event id, as consumers of Kafka do.
+// Run only one instance: manifests are updated without locking. Consumers must
+// deduplicate IDs across hours and separate compaction runs.
 package compact
 
 import (

@@ -1,13 +1,6 @@
-# VerticalPodAutoscaler for the ingest pods. With requests == limits in the
-# Deployment, RequestsAndLimits keeps them equal: the VPA scales the limit by
-# the request's ratio, which is 1.
-#
-# Nothing in the Deployment has to follow these numbers: the binary sizes
-# GOMAXPROCS and the Go memory limit from the cgroup it finds itself in
-# (docs/RUNTIME.md).
-#
-# Do not put a CPU- or memory-based HorizontalPodAutoscaler on the same
-# Deployment: the two fight. Scale replicas on a request-rate metric instead.
+# RequestsAndLimits preserves the Deployment's equal CPU and memory values. The
+# binary follows live cgroup limits. Do not combine VPA with CPU/memory HPA;
+# scale replicas on request rate instead.
 apiVersion: autoscaling.k8s.io/v1
 kind: VerticalPodAutoscaler
 metadata:

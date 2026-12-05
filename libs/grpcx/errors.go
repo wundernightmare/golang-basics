@@ -54,14 +54,9 @@ func (e *closedError) GRPCStatus() *status.Status {
 	return status.New(codes.Canceled, e.Error())
 }
 
-// LocalRejection is the error for an interceptor of the caller's (see
-// [WithDialOptions]) that refuses a call itself, before the dependency saw
-// it: a rate limiter, a bulkhead. The circuit breaker ignores such a call —
-// it says nothing about the dependency, where any other error that is not a
-// gRPC status counts as a failure (Unknown), and a status counts as the
-// dependency's answer. The error is a gRPC status with the given code and
-// message (the code is the call's outcome label) and
-// errors.Is(err, ErrLocalRejection).
+// LocalRejection marks a caller interceptor's refusal before any dependency
+// call. The breaker ignores it. The error carries the given gRPC status and
+// matches ErrLocalRejection.
 func LocalRejection(code codes.Code, msg string) error {
 	return &localRejection{status: status.New(code, msg)}
 }

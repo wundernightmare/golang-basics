@@ -9,10 +9,8 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
-// How an object is stored: one zstd stream, named for what it is. There is
-// deliberately no Content-Encoding on the object — the stored bytes are the
-// artefact, and a client or proxy that decoded them in transit would break
-// length and checksum verification.
+// Objects are single zstd streams without Content-Encoding; transparent
+// decoding would break length and checksum verification.
 const (
 	// Extension is the suffix of every object key.
 	Extension = ".evt.zst"

@@ -12,12 +12,8 @@ import (
 	"github.com/wundernightmare/golang-basics/libs/resilience"
 )
 
-// Config is the declarative configuration of a [Client].
-//
-// Zero means what each field's comment says — usually "disabled" — and is
-// never silently replaced by a default. Start from [DefaultConfig] /
-// [DefaultTarget] (or use [ParseYAML], which overlays the YAML on those
-// defaults) and change what differs.
+// Config configures a [Client]. Zero values are preserved as documented. Start
+// from [DefaultConfig] and [DefaultTarget], or overlay YAML with [ParseYAML].
 //
 // YAML example (every key optional except a target's name):
 //
@@ -79,12 +75,9 @@ type TargetConfig struct {
 	// Required, unique.
 	Name string `yaml:"name"`
 
-	// CAFile is a PEM bundle that is the target's whole trust store: a server
-	// certificate must chain to it, and the system's authorities are not
-	// consulted (default "" = the system's). The file is read by [New], not
-	// re-read later. Targets with the same CAFile share one connection pool,
-	// apart from the pool of the others, so the pool limits of [Config] count
-	// per trust store. It does not combine with [WithHTTPClient].
+	// CAFile replaces system roots and is read once by New. Targets sharing it
+	// share a connection pool with separate limits. It is incompatible with
+	// WithHTTPClient.
 	CAFile string `yaml:"ca_file"`
 
 	// Timeout bounds one attempt, including the wait for the rate limiter and

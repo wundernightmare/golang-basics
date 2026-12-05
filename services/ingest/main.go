@@ -1,14 +1,5 @@
-// Command ingest accepts batches of events over HTTP and makes each durable
-// in at least one of two sinks before it answers: Kafka (libs/kafka) and an
-// S3 archive (libs/s3). It keeps accepting while either works, holds no
-// state on disk, and can therefore be killed at any moment without losing
-// an event it acknowledged (internal/pipeline has the argument).
-//
-// One binary, two roles (INGEST_MODE):
-//
-//	ingest   POST /events — the stateless pods behind the ingress
-//	compact  merges closed hours of the archive into large objects — one
-//	         replica, admin listener only
+// Command ingest acknowledges events only after Kafka or the S3 archive makes
+// them durable. INGEST_MODE selects HTTP ingestion or single-instance compaction.
 package main
 
 import (

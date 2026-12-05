@@ -4,22 +4,14 @@ Report metadata for the Allure report built from the Go test layers.
 
 ## Flow
 
-Two kinds of results go into one report.
+Two result types go into one report.
 
-**JUnit** — the unit and integration layers and schemathesis. There is no
-Allure plugin in their Go code: each runs under
-[gotestsum](https://github.com/gotestyourself/gotestsum), which writes JUnit
-XML, and Allure 2 imports JUnit XML natively. What the report shows per test
-comes from JUnit: the suite (package), the case (`TestX/sub_test`), status,
-duration, and on a failure the test's full output as the trace. No steps,
-labels or links — name tests for what they check.
+**JUnit** — unit, integration, and schemathesis results from gotestsum. Allure
+imports them natively with suite, case, status, duration, and failure output.
 
-**Native** — the e2e suite, through [testo](https://github.com/ozontech/testo)
-and [testo-allure](https://github.com/ozontech/testo-allure)
-(`e2e/report_test.go`): a test case per scenario with its feature, the
-sub-tests as steps with their own timings, and each service's output as an
-attachment. It writes `*-result.json`, `*-container.json` and attachments
-into `.reports/allure-native/<run>/`.
+**Native** — e2e results from testo and testo-allure (`e2e/report_test.go`):
+scenarios, steps, timings, and per-service attachments in
+`.reports/allure-native/<run>/`.
 
 ```
 gotestsum --junitfile .reports/junit/<layer>-<module>.xml \
@@ -33,12 +25,9 @@ scripts/allure-meta.sh .reports/allure-results      # + categories.json, executo
 allure generate --clean --single-file -o allure-report .reports/allure-results
 ```
 
-`allure-collect.sh` is what keeps the e2e tests from being counted twice: the
-e2e job still writes a JUnit file (GitLab's merge-request widget reads it),
-and a native directory `<run>` that holds results replaces
-`.reports/junit/<run>.xml`. When the directory is empty — the suite did not
-build, or died before its first test — the JUnit file is the only record and
-stays in.
+`allure-collect.sh` prevents duplicates: a nonempty native `<run>` replaces
+`.reports/junit/<run>.xml`. An empty native directory leaves JUnit as the only
+record of a suite that failed to build or start.
 
 ## Files
 
@@ -52,15 +41,11 @@ here.
 
 ## Categories
 
-gotestsum writes a failure as `<failure message="Failed">…test output…</failure>`,
-so for a JUnit result Allure's *message* is always the constant `Failed` and
-everything useful is in the *trace*. A native result is the other way round:
-the *message* is the assertion or `t.Fatal` text and the *trace* a Go stack.
-Each failure bucket is therefore listed twice under one name — once with
-`traceRegex`, once with the same expression as `messageRegex`. A skip puts
-the `t.Skip` reason into the message in both kinds. JUnit has no "broken"
-status from gotestsum (every failure is `failed`); both statuses are listed
-so the file also works for results from other producers.
+JUnit failures have the constant message `Failed` and useful text in the trace;
+native failures have assertion text in the message and a Go stack in the trace.
+Each category therefore uses both `traceRegex` and `messageRegex`. Skip reasons
+match both forms. `failed` and `broken` are included for compatibility with
+other producers.
 
 | Category | Matches |
 |---|---|

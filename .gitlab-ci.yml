@@ -1,43 +1,12 @@
-# GitLab CI — mirrors .github/workflows/{ci,appsec,docker}.yml.
+# GitLab CI mirrors .github/workflows/{ci,appsec,docker}.yml.
+# scripts/mise-pins.sh publishes tool versions; scripts/touched-modules.sh
+# derives module sets from go.work. Jobs share prepared caches and tools and use
+# needs to run independent stages concurrently.
 #
-# golang-basics is a go.work workspace; a workspace root is not itself a
-# module, so the Go jobs loop over the modules. Neither the module list nor a
-# tool version is written in this file:
-#
-#   • tool pins   — the `versions` job runs scripts/mise-pins.sh over every
-#                   mise*.toml and publishes them as a dotenv artifact, which
-#                   later jobs use as ordinary variables (even in `image:`);
-#   • module sets — every job asks scripts/touched-modules.sh (go.work):
-#                   --all, --integration (go.mod requires libs/testx/containers),
-#                   --services, --mutation (.gremlins.yaml). Adding a module to
-#                   go.work is the whole change.
-#
-# One job per stage loops over the modules (GitHub fans the same lists out as
-# matrices). A generated child pipeline (`trigger: include: artifact:`) would
-# give one job per module too; the loop keeps the pipeline readable and costs
-# nothing on a warm cache.
-#
-# Cost model: the module + build cache is warmed once by `prepare` and pulled
-# by everything else, Go tools are built once in `prepare` (bin/ artifact),
-# scanners run from their own pinned images, and `needs:` turns the stages
-# into a DAG so security and packaging do not queue behind the tests.
-#
-# Closed networks (self-hosted GitLab, no direct internet): every upstream this
-# file touches is a variable with the public default — registry hosts
-# (DOCKER_HUB / GHCR / GCR), GOPROXY, NODE_DIST_URL, the npm registry
-# (npm_config_registry), scanner databases, rule packs. Override them as
-# group/project CI/CD variables (same names as .env.example).
-#
-# Docker-in-Docker: `integration` and `docker-build-scan` need a Docker daemon
-# and use the `docker:dind` service, which requires a runner with
-# `privileged = true` (config.toml, [runners.docker]). Without privileged
-# runners, run the image build with rootless BuildKit instead — image
-# ${DOCKER_HUB}/moby/buildkit:rootless, `buildctl-daemonless.sh build
-# --frontend dockerfile.v0 --local context=. --local dockerfile=docker
-# --opt filename=service.Dockerfile --opt build-arg:SERVICE=… --output
-# type=docker,name=…,dest=image.tar` (needs `--security-opt seccomp=unconfined
-# --security-opt apparmor=unconfined` on the runner, not privileged) — and point
-# testcontainers at a remote Docker host (DOCKER_HOST) for `integration`.
+# Registry hosts, proxies, scanner databases, and rule packs are configurable
+# CI/CD variables for closed networks. Docker jobs require privileged dind;
+# alternatives are rootless BuildKit for builds and DOCKER_HOST for integration
+# tests.
 
 workflow:
   rules:

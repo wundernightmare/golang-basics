@@ -159,11 +159,8 @@ type statsHolder struct {
 	// The client's event pump (a consumer's Poll) updates, a scrape reads.
 	mu   sync.Mutex
 	snap statsSnapshot
-	// seen is each broker's last cumulative error count, total the sum of
-	// their increases: a counter must never go down, but a per-broker count
-	// does when librdkafka drops a broker handle (the cluster shrank, a
-	// broker was replaced) and starts a new one from zero. Entries are kept
-	// after a broker disappears so its return is not counted twice.
+	// seen tracks per-broker counters so replacements cannot decrease the total
+	// or count a returning broker's earlier errors twice.
 	seen  map[string]int64
 	total int64
 }

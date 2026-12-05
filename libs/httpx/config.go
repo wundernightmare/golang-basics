@@ -14,17 +14,11 @@ import (
 	"github.com/wundernightmare/golang-basics/libs/secret"
 )
 
-// Config is the shared HTTP-server configuration, populated from the
-// environment. Services load it with a prefix (e.g. "PING_") so several
-// binaries can coexist in one process tree without key collisions; an empty
-// prefix reads the bare keys.
+// Config is HTTP-server configuration loaded with an optional environment
+// prefix such as "PING_".
 //
-// Two listeners: the API listener (Addr) carries the service's own routes and
-// nothing else; the admin listener (AdminAddr) carries everything operational
-// — the probes, /metrics, /version, /admin/* and /debug/pprof; the table of
-// routes is on newAdminMux (admin.go) and in the README — so an ingress that
-// only routes to the API port never exposes them. A pure worker sets Addr to
-// "" and gets only the admin listener.
+// Addr serves application routes; AdminAddr serves probes, metrics, version,
+// admin, and pprof routes. An empty Addr disables the application listener.
 //
 // Keys (with the "PING_" prefix as an example):
 //
@@ -78,24 +72,15 @@ import (
 //	PING_DIAG_FLIGHT_SLOW_REQUEST  a request this slow triggers a snapshot; 0 = requests never do (default "0s")
 //	PING_DIAG_FLIGHT_COOLDOWN    shortest time between two snapshots         (default "5m", 0 = none)
 //
-// A key that is not set takes its default. A zero is a setting only where
-// the list above says what it means (0 = none, 0 = off, 0 = no limit); for
-// every other key a zero — in the environment, in YAML or in a hand-built
-// Config — is "not set" and takes the default, and where such a key can be
-// turned off, the list says that a negative value does it.
+// Zero selects the default except where documented above; negative values
+// disable settings where stated.
 //
-// The DIAG_ keys do nothing until the service installs a sink
-// ([Server.SetDumpSink]) or sets DIAG_DUMP_DIR (diagnostics.go).
+// DIAG_ requires [Server.SetDumpSink] or DIAG_DUMP_DIR. [Server.Run] applies
+// RUNTIME_; GOMEMLIMIT overrides the memory ratio, while the runtime manages
+// GOMAXPROCS from the container CPU limit.
 //
-// The RUNTIME_ keys are applied by [Server.Run]; a GOMEMLIMIT in the
-// environment overrides the ratio. GOMAXPROCS has no key: the runtime follows
-// the container's CPU limit by itself (docs/RUNTIME.md).
-//
-// The two tokens are tagged secret so GET /admin/config never shows them (see
-// [Redact]); a service that embeds them in its own config struct should do
-// the same. [Config.Validate] rejects an empty AdminToken on an admin address
-// that is not loopback unless AdminInsecure is set: pprof, the effective
-// config and the log-level switch are not things to leave open on a pod IP.
+// Tokens are redacted from /admin/config. [Config.Validate] requires an admin
+// token on non-loopback addresses unless AdminInsecure is set.
 type Config struct {
 	Service       string        `env:"SERVICE_NAME" yaml:"service_name"`
 	Addr          string        `env:"HTTP_ADDR" envDefault:":8080" yaml:"http_addr"`
@@ -103,13 +88,9 @@ type Config struct {
 	AdminToken    secret.String `env:"ADMIN_TOKEN" yaml:"admin_token"`
 	AdminInsecure bool          `env:"ADMIN_INSECURE" envDefault:"false" yaml:"admin_insecure"`
 	DebugToken    secret.String `env:"DEBUG_TOKEN" yaml:"debug_token"`
-	// DebugTraceTrustRemote makes the server follow the debug mark of an
-	// incoming trace (tracestate dbg=1 on a sampled traceparent): the request
-	// is logged from debug up, past the log sampler, and the mark travels on
-	// to the services behind. Set it only where every caller that can reach
-	// the API port is a service of yours — the mark is two headers anyone
-	// can send. False drops the mark from the incoming trace context, with
-	// tracing on or off; the server's own DebugToken works either way.
+	// DebugTraceTrustRemote propagates and logs an incoming debug trace mark.
+	// Enable only for trusted callers; false strips the mark. DebugToken is
+	// independent of this setting.
 	DebugTraceTrustRemote bool `env:"DEBUG_TRACE_TRUST_REMOTE" envDefault:"false" yaml:"debug_trace_trust_remote"`
 
 	ReadHeaderTimeout time.Duration `env:"HTTP_READ_HEADER_TIMEOUT" envDefault:"5s" yaml:"read_header_timeout"`
@@ -117,11 +98,8 @@ type Config struct {
 	WriteTimeout      time.Duration `env:"HTTP_WRITE_TIMEOUT" envDefault:"30s" yaml:"write_timeout"`
 	IdleTimeout       time.Duration `env:"HTTP_IDLE_TIMEOUT" envDefault:"120s" yaml:"idle_timeout"`
 	RequestTimeout    time.Duration `env:"HTTP_REQUEST_TIMEOUT" envDefault:"30s" yaml:"request_timeout"`
-	// RequestTimeoutMin is the shortest deadline X-Request-Timeout-Ms can
-	// ask for: a smaller value is raised to it, so a 504 always means the
-	// server needed longer than this, never that a caller asked for 1 ms.
-	// Without it any client could fill the 5xx-rate alert with timeouts it
-	// requested itself. 0 = no floor.
+	// RequestTimeoutMin prevents clients from creating arbitrarily short
+	// deadlines and misleading 5xx metrics. Zero disables the floor.
 	RequestTimeoutMin time.Duration `env:"HTTP_REQUEST_TIMEOUT_MIN" envDefault:"1s" yaml:"request_timeout_min"`
 	MaxHeaderBytes    int           `env:"HTTP_MAX_HEADER_BYTES" envDefault:"1048576" yaml:"max_header_bytes"`
 	MaxBodyBytes      int64         `env:"HTTP_MAX_BODY_BYTES" envDefault:"1048576" yaml:"max_body_bytes"`
@@ -148,11 +126,8 @@ type Config struct {
 	LogSampleInitial    int           `env:"LOG_SAMPLE_INITIAL" envDefault:"100" yaml:"log_sample_initial"`
 	LogSampleThereafter int           `env:"LOG_SAMPLE_THEREAFTER" envDefault:"100" yaml:"log_sample_thereafter"`
 
-	// RuntimeMemoryLimitRatio is the share of the container's memory limit
-	// handed to the garbage collector as its soft limit (GOMEMLIMIT). The
-	// rest is headroom for what the collector does not count: goroutine
-	// stacks in flight, memory held by C libraries, the kernel's accounting
-	// of page cache and sockets. Negative leaves the runtime alone.
+	// RuntimeMemoryLimitRatio sets GOMEMLIMIT as a share of the container limit,
+	// leaving headroom for non-Go memory. Negative disables management.
 	RuntimeMemoryLimitRatio   float64       `env:"RUNTIME_MEMORY_LIMIT_RATIO" envDefault:"0.85" yaml:"runtime_memory_limit_ratio"`
 	RuntimeMemoryLimitRefresh time.Duration `env:"RUNTIME_MEMORY_LIMIT_REFRESH" envDefault:"30s" yaml:"runtime_memory_limit_refresh"`
 	RuntimeTraceback          string        `env:"RUNTIME_TRACEBACK" envDefault:"all" yaml:"runtime_traceback"`
@@ -176,18 +151,9 @@ type Config struct {
 	DiagFlightCooldown    time.Duration `env:"DIAG_FLIGHT_COOLDOWN" envDefault:"5m" yaml:"diag_flight_cooldown"`
 }
 
-// keepsZero reports whether [Config.withDefaults] leaves the field alone:
-// its zero is a setting of its own — no listener, no deadline and no floor
-// for it, no drain delay, no slow-request warning, no log sampling, no
-// cooldown between two memory captures or two flight-recorder snapshots — so
-// a zero there, written by an operator or left by a hand-built Config, means
-// it. LogSampleThereafter is kept at zero too, though its zero is not a
-// setting: it is read only when LogSampleInitial turns sampling on, and
-// newSamplingHandler then replaces a zero with its own fallback.
-//
-// For every other field zero is "not set": withDefaults gives it the default
-// whether the zero came from a hand-built Config, a YAML file or the
-// environment, and "off", where the field has one, is a negative value.
+// keepsZero reports fields whose zero is a setting rather than "unset".
+// LogSampleThereafter is included because newSamplingHandler applies its
+// fallback only when sampling is enabled. Other zero fields receive defaults.
 func keepsZero(field string) bool {
 	switch field {
 	case "Addr", "AdminAddr",
@@ -217,9 +183,7 @@ func tagDefaults() Config {
 // so callers can rely on every field being set.
 func LoadConfig(prefix string) (Config, error) { return LoadConfigFrom(prefix, nil) }
 
-// LoadConfigFrom is [LoadConfig] reading environ instead of the process
-// environment (nil means the process environment). Tests pass a map, so they
-// need no t.Setenv and can run in parallel.
+// LoadConfigFrom is [LoadConfig] with an explicit environment; nil uses the process environment.
 func LoadConfigFrom(prefix string, environ map[string]string) (Config, error) {
 	var cfg Config
 	if err := env.ParseWithOptions(&cfg, env.Options{Prefix: prefix, Environment: environ}); err != nil {

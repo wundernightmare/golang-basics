@@ -1,18 +1,7 @@
 #!/bin/sh
-# leak-check.sh — fail when a test package has no goroutine-leak check.
-#
-#   scripts/leak-check.sh
-#
-# A directory with _test.go files is one test binary, and a binary checks for
-# leaked goroutines only if its TestMain says so: testx.Main(m),
-# containers.Main(m) (the same check, after the containers are gone), or
-# goleak.VerifyTestMain(m) in a module that does not depend on libs/testx —
-# or a bare Main(m), which is how the internal tests of libs/testx/containers
-# call their own package's containers.Main. A
-# new package without one passes with goroutines left running, and nothing
-# else would notice: the gate is the file list, not a reviewer's memory.
-#
-# POSIX sh (the GitLab job runs it in the golang image).
+# Requires every directory with _test.go files to check goroutine leaks through
+# testx.Main, containers.Main, goleak.VerifyTestMain, or the container package's
+# own Main wrapper. POSIX sh.
 set -eu
 
 cd "$(dirname "$0")/.."

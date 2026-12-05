@@ -1,26 +1,9 @@
 #!/usr/bin/env bash
-# cover.sh — coverage per test layer, merged across layers.
-#
-#   scripts/cover.sh unit          # go test -short   → .cover/unit
-#   scripts/cover.sh integration   # go test (Docker) → .cover/integration
-#   scripts/cover.sh e2e           # cover-built binaries + the Go e2e suite → .cover/e2e
-#   scripts/cover.sh merge         # .cover/* → .cover/merged, coverage-merged.out, per-layer %
-#   scripts/cover.sh gate [flags…] # go-test-coverage on coverage-merged.out (.testcoverage.yml),
-#                                  # then on the unit layer alone (.testcoverage.unit.yml)
-#
-# merge is strict under CI (CI set): every layer must have data, or the gate
-# would pass on a partial profile. Locally a missing layer is a loud warning
-# and the merged total is that much lower.
-#
-# Every layer writes Go's binary coverage format (GOCOVERDIR / -test.gocoverdir,
-# Go ≥ 1.20), which `go tool covdata` merges exactly — counters summed per
-# block across unit tests, container-backed tests and the real binaries the
-# e2e harness spawns. The merged text profile is what .testcoverage.yml gates
-# and what CI publishes; the per-layer numbers show what each layer adds.
-#
-# Every layer uses -covermode=atomic. covdata refuses to merge mixed modes
-# ("counter mode clash"), and `-race` silently switches a run to atomic while
-# a plain run defaults to set — so the mode is pinned rather than inferred.
+# Usage: scripts/cover.sh unit|integration|e2e|merge|gate [flags…]
+# Each layer writes .cover/<layer>; merge produces coverage-merged.out and
+# per-layer totals; gate checks merged and unit thresholds. CI requires every
+# layer. Atomic binary profiles allow exact covdata merging across tests and e2e
+# binaries and avoid incompatible default/race modes.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

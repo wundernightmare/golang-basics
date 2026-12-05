@@ -1,5 +1,5 @@
-# mise profile "perf" — load, benchmark, mutation and coverage-gate tools,
-# layered on mise.toml when MISE_ENV includes perf (`just setup-perf`).
+# mise profile "perf": benchmark, mutation-test, and coverage tools layered on
+# mise.toml with MISE_ENV=perf.
 
 [tools]
 # k6 load tests (`just bench-*`, benchmarks/).

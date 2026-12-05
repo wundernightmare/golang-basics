@@ -1,17 +1,8 @@
 #!/bin/sh
-# Fails when `go mod tidy` or `go work sync` would change anything, without
-# touching the tree. The single source for `just tidy-check`, the lint-test /
-# vet matrix jobs (one module each), the fmt jobs (workspace) and the pre-push
-# hook, so the four cannot drift apart.
-#
-#   scripts/tidy-check.sh                 # every module + the workspace
-#   scripts/tidy-check.sh libs/httpx …    # only these modules
-#   scripts/tidy-check.sh --workspace     # only `go work sync`
-#
-# Why: `go work sync` and `go mod tidy` disagree silently when a bump adds an
-# `// indirect` require to a module that does not import the package, and a
-# module's go.sum can miss the entries the workspace-resolved versions need.
-# Neither breaks the build, so only a diff check catches it.
+# Usage: scripts/tidy-check.sh [MODULE…|--workspace]
+# Fails if go mod tidy or go work sync would change files, without modifying
+# them. This catches indirect requirements and go.sum entries that builds may
+# not expose.
 set -eu
 cd "$(dirname "$0")/.."
 

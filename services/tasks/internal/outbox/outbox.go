@@ -1,20 +1,9 @@
-// Package outbox is the tasks service's transactional outbox: the change and
-// the event that describes it are written in ONE database transaction
-// ([Enqueue]), and a relay ([Relay]) publishes the pending events to Kafka
-// afterwards. A task is therefore never created without its event (the
-// broker being down delays the event, it does not lose it), and a request
-// never waits on the broker.
+// Package outbox writes each change and event in one transaction ([Enqueue]),
+// then relays pending events to Kafka. Delivery is at least once; consumers
+// deduplicate event_id.
 //
-// Delivery is at least once: a relay that crashes after the broker acked a
-// record but before deleting its row publishes it again. Every record
-// carries event_id so consumers de-duplicate on it.
-//
-// Ordering: rows are relayed in insertion (id) order, a batch stops at the
-// first failed publish, and only one relay across all replicas works at a
-// time (pg_try_advisory_xact_lock per batch), so events of one task reach its
-// partition in commit order. The exception is a record the broker rejects
-// (too large, malformed): it steps aside so it cannot block the queue, and
-// after OUTBOX_MAX_ATTEMPTS rejections it is dead — kept, no longer sent.
+// One locked relay publishes in insertion order and stops at outages. Rejected
+// records retry without blocking later events and stop after OUTBOX_MAX_ATTEMPTS.
 package outbox
 
 import (

@@ -13,10 +13,8 @@ import (
 	"github.com/wundernightmare/golang-basics/libs/otelx/retro"
 )
 
-// Config is the tracing configuration, populated from the environment with a
-// per-service prefix (e.g. "TASKS_"). The keys follow the OpenTelemetry
-// environment-variable conventions (with the prefix in front) so they read
-// the same way as the standard ones in a deployment.
+// Config is tracing configuration loaded with a service prefix such as
+// "TASKS_". Key names follow OpenTelemetry environment conventions.
 //
 // Keys (with the "TASKS_" prefix as an example):
 //
@@ -39,14 +37,10 @@ import (
 //	TASKS_OTEL_BSP_MAX_QUEUE_SIZE             spans buffered before dropping             (default 2048)
 //	TASKS_OTEL_BSP_MAX_EXPORT_BATCH_SIZE      spans per export request                   (default 512)
 //
-// Export is TLS by default: the collector is one hop away in a cluster and
-// still on a network you do not own. Set INSECURE only for a local collector.
+// Export uses TLS unless INSECURE is set for a local collector.
 //
-// The zero Config is a valid one: [Init] reads a zero field as "not set" and
-// applies the default above, whether the Config was built by hand or loaded.
-// SamplerRatio is the exception — its zero is a setting, and its default is
-// applied by [LoadConfig] and httpx.LoadYAML, not by Init: a Config built by
-// hand names its ratio. [Config.Validate] says what Init refuses.
+// [Init] defaults zero fields except SamplerRatio, whose zero disables root
+// sampling. Its default applies only through [LoadConfig] or httpx.LoadYAML.
 type Config struct {
 	Enabled     bool   `env:"OTEL_ENABLED" envDefault:"false" yaml:"enabled"`
 	ServiceName string `env:"OTEL_SERVICE_NAME" yaml:"service_name"`
@@ -66,12 +60,9 @@ type Config struct {
 	// default here: with the retroactive buffer on, a trace is then
 	// exported only by a warn / error line or the debug token.
 	SamplerRatio float64 `env:"OTEL_TRACES_SAMPLER_RATIO" envDefault:"1.0" yaml:"sampler_ratio"`
-	// RedrawRemoteParent is for the internet-facing edge, where the caller
-	// is a client that could otherwise have every request of its own traced
-	// through the whole pipeline: the sampled flag of a remote parent is
-	// ignored — the decision is drawn at SamplerRatio — and its tracestate
-	// is dropped. Off, a remote parent is followed like a local one, which
-	// is what every service behind the edge needs.
+	// RedrawRemoteParent ignores an untrusted remote parent's sampling decision
+	// and tracestate, preventing clients from forcing traces. Local parents and
+	// trusted remote parents are followed.
 	RedrawRemoteParent bool `env:"OTEL_TRACES_REDRAW_REMOTE_PARENT" envDefault:"false" yaml:"redraw_remote_parent"`
 
 	// Retro is the retroactive sampling buffer (libs/otelx/retro): the spans
@@ -96,9 +87,7 @@ var ErrConfig = errors.New("otelx: config")
 // its replacement, OTEL_TRACES_REDRAW_REMOTE_PARENT, means the opposite.
 func LoadConfig(prefix string) (Config, error) { return LoadConfigFrom(prefix, nil) }
 
-// LoadConfigFrom is [LoadConfig] reading environ instead of the process
-// environment (nil means the process environment). Tests pass a map, so they
-// need no t.Setenv and can run in parallel.
+// LoadConfigFrom is [LoadConfig] with an explicit environment; nil uses the process environment.
 func LoadConfigFrom(prefix string, environ map[string]string) (Config, error) {
 	if err := refuseRetiredKeys(prefix, environ); err != nil {
 		return Config{}, err
@@ -116,16 +105,9 @@ func LoadConfigFrom(prefix string, environ map[string]string) (Config, error) {
 	return cfg, nil
 }
 
-// RetiredKeys names the environment keys this config once read, each with
-// what to set instead. [LoadConfig] refuses an environment that sets one
-// under its prefix, and so does httpx.LoadYAML for a service that has this
-// config as a section — it reads the keys of the struct, and cannot see one
-// that is gone.
-//
-// OTEL_TRACES_TRUST_REMOTE_PARENT had the opposite sense of
-// OTEL_TRACES_REDRAW_REMOTE_PARENT and the opposite default: an edge that
-// still sets it to false would, were the key merely unknown, follow every
-// client's sampled flag.
+// RetiredKeys maps removed environment keys to replacements so loading can
+// reject them. OTEL_TRACES_TRUST_REMOTE_PARENT inverted both the meaning and
+// default of its replacement and must not be ignored.
 func (Config) RetiredKeys() map[string]string {
 	return map[string]string{
 		"OTEL_TRACES_TRUST_REMOTE_PARENT": "set OTEL_TRACES_REDRAW_REMOTE_PARENT to the opposite value " +

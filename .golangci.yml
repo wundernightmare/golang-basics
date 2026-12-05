@@ -1,29 +1,8 @@
-# golangci-lint configuration (v2 schema).
-#
-# Policy: EVERYTHING is on (`default: all`); what is off is listed under
-# `disable` with the reason. A golangci-lint bump that adds a linter turns it
-# on — the bump PR is where it gets fixed or argued into `disable`. A single
-# deviation in code is a `//nolint:<linter> // <why>` (nolintlint enforces
-# both parts) — the equivalent of a documented deviation record.
-#
-# A finding is a SIGNAL, not an order. A change made "for the linter" must
-# stand on its own — it fixes a bug, reads clearer, or closes a class of
-# errors — and must not change behaviour silently. Otherwise:
-#   • a one-off  → `//nolint:<linter> // <why>` (a documented deviation);
-#   • systematic → `disable` below, with the reason.
-# In particular:
-#   • never trade a loud failure for a quiet one: a broken invariant may keep
-#     its panic (unchecked assertion + nolint) rather than be skipped silently;
-#   • never change API or semantics to lower a metric (a new exported method,
-#     a different error on a cancelled ctx, …) — that is a design decision of
-#     its own, made and reviewed separately;
-#   • duplication: the rule of three — two similar blocks are not yet an
-#     abstraction, unless they encode the same contract (then decide it as a
-#     design change, not as a lint fix).
-#
-# Formatting is autofixed, never hand-fixed: `just fmt` runs the formatters
-# below plus the fixable layout linters (FMT_LINTERS in the justfile);
-# `just lint` / CI / the pre-commit hook check the same rules.
+# Enable all linters; every disabled rule requires a reason. Use
+# //nolint:<linter> // <reason> for a local exception. Lint fixes must improve
+# correctness or clarity without silently changing APIs or behavior. Preserve
+# loud invariant failures and avoid premature deduplication.
+# Run just fmt for automatic formatting and just lint for checks.
 version: "2"
 
 run:

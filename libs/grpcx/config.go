@@ -41,12 +41,8 @@ const (
 	PickFirst = "pick_first"
 )
 
-// Config is the declarative configuration of a [Client].
-//
-// Zero means what each field's comment says — usually "disabled" — and is
-// never silently replaced by a default. Start from [DefaultConfig] /
-// [DefaultTarget] (or use [ParseYAML], which overlays the YAML on those
-// defaults) and change what differs.
+// Config configures a [Client]. Zero values are preserved as documented. Start
+// from [DefaultConfig] and [DefaultTarget], or overlay YAML with [ParseYAML].
 type Config struct {
 	// Targets declares one connection and policy set per logical target.
 	Targets []TargetConfig `yaml:"targets"`
@@ -65,10 +61,8 @@ type TargetConfig struct {
 	// Insecure connects without TLS (default false: TLS, trusting what
 	// CAFile says; other credentials go through [WithDialOptions]).
 	Insecure bool `yaml:"insecure"`
-	// CAFile is the trust store of the TLS connection: a PEM bundle that
-	// replaces the system roots, it does not add to them (default "": the
-	// system roots). With Insecure it is a config error, not an ignored key.
-	// The file is read by [Config.Validate] and again by [New].
+	// CAFile replaces system roots with a PEM bundle. It conflicts with
+	// Insecure and is read by [Config.Validate] and [New].
 	CAFile string `yaml:"ca_file"`
 
 	// Timeout is the deadline of a call that has none of its own, retries

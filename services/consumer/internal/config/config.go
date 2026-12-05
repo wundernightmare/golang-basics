@@ -17,25 +17,9 @@ import (
 // Prefix is the environment-variable prefix of every key.
 const Prefix = "CONSUMER_"
 
-// Config is the consumer worker configuration.
-//
-// Keys (all prefixed CONSUMER_; YAML keys in parentheses):
-//
-//   - the libs/httpx keys (top level, e.g. ADMIN_ADDR, ADMIN_TOKEN,
-//     ADMIN_INSECURE, LOG_LEVEL, LOG_FORMAT); a worker has no API listener,
-//     so HTTP_ADDR is ignored and the admin listener defaults to ":9083";
-//   - the libs/kafka keys (under "kafka:"), e.g. KAFKA_BROKERS (required:
-//     a consumer without a broker has nothing to do), KAFKA_TOPIC,
-//     KAFKA_GROUP, KAFKA_SECURITY_PROTOCOL, KAFKA_SASL_*, KAFKA_SSL_*, KAFKA_CONSUMER_MAX_RETRIES,
-//     KAFKA_DEAD_LETTER_TOPIC; the client id defaults to "consumer";
-//   - the libs/otelx keys (under "otel:"), e.g. OTEL_ENABLED,
-//     OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_INSECURE;
-//   - DEDUPE_SIZE (dedupe_size): event ids remembered for duplicate
-//     suppression (default 10000).
-//
-// The lib keys already carry their KAFKA_ / OTEL_ namespace, so the nested
-// structs take no extra envPrefix: CONSUMER_KAFKA_BROKERS, not
-// CONSUMER_KAFKA_KAFKA_BROKERS.
+// Config combines httpx, kafka, and otelx settings with CONSUMER_ prefixes.
+// KAFKA_BROKERS is required. HTTP_ADDR is ignored; the admin listener defaults
+// to ":9083". DEDUPE_SIZE bounds remembered event IDs (default 10000).
 type Config struct {
 	httpx.Config `yaml:",inline"`
 	Kafka        kafka.Config `yaml:"kafka"`
@@ -49,9 +33,7 @@ type Config struct {
 // and the environment still override them.
 func Load(path string) (Config, error) { return LoadFrom(path, nil) }
 
-// LoadFrom is [Load] reading environ instead of the process environment
-// (nil means the process environment). Tests pass a map, so they need no
-// t.Setenv and can run in parallel.
+// LoadFrom is [Load] with an explicit environment; nil uses the process environment.
 func LoadFrom(path string, environ map[string]string) (Config, error) {
 	cfg := preset()
 	if err := httpx.LoadYAMLFrom(path, Prefix, environ, &cfg); err != nil {

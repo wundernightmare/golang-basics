@@ -29,11 +29,8 @@ import (
 	"github.com/wundernightmare/golang-basics/libs/secret"
 )
 
-// Telemetry is what [Init] built. Pass TracerProvider / Propagator to the
-// libraries explicitly (httpx.WithTracerProvider, kafka.WithTracerProvider,
-// pgx / valkey / resilient WithTracerProvider, …): explicit wiring is what
-// lets tests run in parallel with their own providers. Init also installs
-// both globally, as the fallback for code that is not wired explicitly.
+// Telemetry holds Init's provider and propagator. Pass them explicitly so tests
+// can use independent providers; Init also installs them globally as fallbacks.
 type Telemetry struct {
 	// TracerProvider is the SDK provider, or a no-op one when tracing is disabled.
 	TracerProvider trace.TracerProvider
@@ -49,14 +46,9 @@ type Telemetry struct {
 	shutdown func(ctx context.Context) error
 }
 
-// Shutdown exports what is buffered and stops the provider; a service calls
-// it once, on exit, usually as [Telemetry.Stop]. It lasts until ctx's
-// deadline, or five seconds when ctx has none, and does not stop when ctx is
-// cancelled: the context of a service is cancelled by the signal that ends
-// it, and a provider stopped under a cancelled context drops its spans for
-// good. The error — also logged at warn — says that spans may have been lost:
-// the time ran out, or the collector did not take the last export. A no-op
-// when tracing is disabled, and on a nil or zero Telemetry.
+// Shutdown flushes and stops the provider without honoring ctx cancellation;
+// its deadline or a five-second fallback bounds the flush. Errors are logged
+// and returned because spans may be lost. Disabled or nil Telemetry is a no-op.
 func (t *Telemetry) Shutdown(ctx context.Context) error {
 	if t == nil || t.shutdown == nil {
 		return nil
@@ -103,22 +95,11 @@ func flushContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(flush, shutdownBudget)
 }
 
-// Init builds the tracer provider and the W3C trace-context + baggage
-// propagators, installs both globally (see [Telemetry]), and routes the
-// SDK's own errors and diagnostics to log. A cfg that [Config.Validate]
-// refuses is an error. With cfg.Enabled false it installs only the
-// propagators: the global tracer provider is left as it was and the returned
-// one is a no-op — the service still threads context across hops, just
-// without exporting — so the same binary runs with or without a collector.
-//
-// When enabled it builds an OTLP/HTTP exporter to cfg.Endpoint (TLS unless
-// cfg.Insecure; optional CA, mTLS and headers), describes the process in the
-// resource (service name / version / instance, deployment environment, host,
-// container, runtime, plus OTEL_RESOURCE_ATTRIBUTES), and applies
-// parent-based ratio head sampling. The service ends with [Telemetry.Stop].
-// Export failures — a collector that is down, a rejected batch —
-// are logged at warn, at most once per errorLogInterval, and never affect the
-// service.
+// Init installs W3C trace and baggage propagators and routes SDK diagnostics to
+// log. When disabled, it returns a no-op provider and preserves the global one.
+// When enabled, it installs an OTLP/HTTP provider with configured TLS, resource
+// attributes, and parent-based ratio sampling. Export failures are rate-limited
+// and logged without affecting the service. Call [Telemetry.Stop] on shutdown.
 func Init(ctx context.Context, cfg Config, log *slog.Logger) (*Telemetry, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -225,17 +206,8 @@ func newProvider(cfg Config, exporter sdktrace.SpanExporter, res *resource.Resou
 	), buffer
 }
 
-// newExporter builds the OTLP/HTTP trace exporter. HTTP rather than gRPC on
-// purpose: the same wire protocol, one fewer dependency tree (grpc, its
-// generated protos and gateway are the largest single contributor to a
-// service binary otherwise), and it passes through any HTTP proxy.
-//
-// The exporter applies the unprefixed OTEL_EXPORTER_OTLP_* variables of the
-// process before its options (otlptracehttp v1.47.0,
-// internal/otlpconfig/envconfig.go: endpoint, insecure, certificates,
-// headers, compression, protocol, timeout). Every setting it takes from
-// there has an option here, so that cfg is the only source: a variable meant
-// for another SDK in the pod neither redirects the export nor fails Init.
+// OTLP/HTTP avoids the gRPC dependency and supports HTTP proxies. Explicit
+// options override every exporter environment setting so cfg is the only source.
 func newExporter(ctx context.Context, cfg Config) (*otlptrace.Exporter, error) {
 	scheme, tlsCfg := "http", (*tls.Config)(nil)
 

@@ -41,9 +41,7 @@ type Config struct {
 	RejectBackoff time.Duration
 }
 
-// maxRejectDelay caps the delay between two tries of a rejected row. The
-// number lives here and in the README's configuration table; other comments
-// point to this constant.
+// maxRejectDelay caps the delay between two tries of a rejected row.
 const maxRejectDelay = time.Hour
 
 func (c *Config) withDefaults() {
@@ -132,13 +130,9 @@ func NewRelay(pool *pgxpool.Pool, pub Publisher, cfg Config, log *slog.Logger, o
 //	outbox_dead                 rows given up on (rejected OUTBOX_MAX_ATTEMPTS times)
 //	outbox_oldest_age_seconds   age of the oldest pending event
 //
-// The publishes themselves are counted by the producer
-// (kafka_producer_records_total{result}: ok, rejected, or the outage kinds),
-// so the relay keeps no counter of its own. Alert on the age, not on the
-// count: a steady backlog that moves is fine, an event older than a minute
-// means the broker (or the relay) is stuck. Any
-// dead row needs a person: fix and re-arm it
-// (UPDATE outbox SET rejections = 0, next_attempt_at = NULL) or delete it.
+// Producer metrics count publishes. Alert on oldest age rather than backlog
+// size. Repair dead rows by resetting rejections and next_attempt_at, or delete
+// them.
 func (r *Relay) Collectors() []prometheus.Collector {
 	return []prometheus.Collector{r.metrics.pending, r.metrics.dead, r.metrics.oldestAge}
 }
@@ -252,28 +246,14 @@ type pending struct {
 // open indefinitely; the per-record publish timeout is libs/kafka's.
 const batchBudget = 30 * time.Second
 
-// RelayOnce publishes one batch of due events and deletes the rows the
-// broker acknowledged, returning how many it published. A failed publish is
-// judged by [kafka.Rejected]:
+// RelayOnce publishes due events and deletes acknowledged rows. Broker outages
+// stop the batch to preserve order and return an error without counting toward
+// MaxAttempts. [kafka.Rejected] errors schedule retries with capped backoff;
+// after MaxAttempts the row remains in the table but is skipped. Rejected rows
+// lose ordering relative to later events for the same task.
 //
-//   - an outage (broker down, timeout, topic not provisioned, auth): the
-//     batch stops there so events keep their order, the row records
-//     last_error, and the error is returned (the caller backs off). Never
-//     counted: no outage can make a row dead.
-//   - a rejection (too large, malformed — the record itself is the problem):
-//     rejections + 1, last_error, and next_attempt_at (RejectBackoff doubled
-//     per rejection, capped at maxRejectDelay); the batch goes on without it. After
-//     MaxAttempts rejections the row is dead: left in the table, skipped by
-//     every pass. A rejected row gives up its order relative to later events
-//     of its task.
-//
-// Another replica holding the relay lock is not an error: the pass publishes
-// nothing.
-//
-// The pass runs detached from ctx's cancellation (bounded by its own budget)
-// so a shutdown lets it finish and delete what it published instead of
-// leaving acknowledged rows to be published twice; it stops early, between
-// records, once ctx is done.
+// A locked relay publishes nothing. The pass has its own budget and ignores
+// cancellation long enough to delete acknowledged rows, stopping between records.
 func (r *Relay) RelayOnce(ctx context.Context) (int, error) {
 	sent, _, err := r.relayOnce(ctx)
 	return sent, err

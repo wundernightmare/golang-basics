@@ -1,13 +1,5 @@
-# Git hooks for the golang-basics workspace. Optional — enable per-clone with
-# `just hooks-install` (installs lefthook via the root package's devDependencies).
-#
-# Skip a single invocation with `LEFTHOOK=0 git commit …` when you truly need
-# to bypass; CI runs the same checks, so nothing is lost.
-#
-# `glob` scopes each command to commits that touched matching files, and
-# scripts/touched-modules.sh maps those files to the workspace modules they
-# live in — so a commit to services/ping lints and tests only services/ping.
-# No module list lives here; go.work is the only place modules are enumerated.
+# Optional hooks enabled with just hooks-install; bypass with LEFTHOOK=0.
+# scripts/touched-modules.sh scopes checks to changed go.work modules.
 
 # ── pre-commit ──────────────────────────────────────────────────────────────
 # Fast correctness gates.

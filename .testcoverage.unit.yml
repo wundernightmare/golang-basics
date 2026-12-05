@@ -1,27 +1,8 @@
-# go-test-coverage — the unit-layer floor (second pass of `scripts/cover.sh gate`).
-#
-# .testcoverage.yml gates the merge of all three layers, where a statement
-# counts as soon as anything executed it: a line of libs/httpx is "covered"
-# when a service's integration test happened to pass through it. For the
-# libraries that are pure logic that is too weak a claim — their behaviour
-# has to be pinned by fast tests that run without Docker, on every push and
-# in the pre-push hook. This file gates the unit layer alone (`go test
-# -short`, .cover/unit.out) for exactly those packages.
-#
-# Only the overrides below gate anything: the general thresholds are 0. A
-# library that needs a dependency is tested where the dependency is real, in
-# its integration module, so its floor here is lower — it holds what the unit
-# layer pins without a container (config, deadlines, error mapping), and the
-# rest is the merged gate's. The Kafka providers (62% and 80%) have no floor:
-# their unit layer is the option mapping, everything else needs a broker.
-# The numbers are the measured unit coverage at the time (grpcx 97.2, httpx
-# 96.7, resilience 100, resilient-http-client 98.3, secret 100, tiercache
-# 97.9, kafka 95.4, otelx 94.1, otelx/retro 97.8, s3 93.3, valkey 87.4, pgx
-# 65.4) minus a few points of room: a ratchet, raised when it improves.
-#
-# Still not a proof of assertions — the unit layer also instruments the whole
-# workspace, so another module's unit test counts here too. `just mutate` is
-# the check that a covered line is a checked one.
+# Minimum unit-test coverage (.cover/unit.out) for pure library logic, separate
+# from the merged coverage gate. Only package overrides below apply. Lower floors
+# reflect behavior requiring integration dependencies; Kafka providers have none.
+# Raise thresholds as measured coverage improves. Coverage does not prove
+# assertions; just mutate checks that covered logic is actually tested.
 profile: .cover/unit.out
 
 threshold:

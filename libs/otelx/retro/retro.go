@@ -1,38 +1,13 @@
-// Package retro is retroactive sampling inside one process: the spans of an
-// unsampled trace are kept for a while, and a warn / error log line of that
-// trace sends them to the trace store after all.
+// Package retro buffers unsampled spans and exports their trace when a warn
+// or error log triggers it. Sampled spans pass through directly; triggered
+// traces continue exporting spans that finish later.
 //
-// Head sampling decides before the request is processed, so the trace of a
-// failure is kept only by luck (the ratio). With the buffer on:
+// [Config] fixes memory and trigger-rate budgets. Evicted spans and spans from
+// before a restart cannot be recovered; trace_retro_buffer_horizon_seconds
+// reports the available history.
 //
-//  1. the sampler records an unsampled span instead of dropping it (otelx
-//     does that when the buffer is configured);
-//  2. [Processor] passes sampled spans on to the exporting processor; an
-//     unsampled one is encoded into an arena of byte rings and let go — the
-//     oldest spans leave the arena when it is full;
-//  3. a log line of level warn or error written with the context of an
-//     unsampled span triggers its trace (libs/httpx does that for a logger
-//     of its own): the spans of the trace are decoded and exported, and so
-//     is every span of it that ends later. The line carries trace_id, as the
-//     lines of a sampled trace do.
-//
-// The budget is [Config]: the memory of the arena, allocated once and never
-// exceeded, and the traces triggered a second at most — a storm of errors
-// does not become a storm of exports.
-//
-// Limits. What is not guaranteed is the past: a span that left the arena
-// before the trigger is gone, and trace_retro_buffer_horizon_seconds shows
-// how far back it reaches. A restart loses the arena.
-//
-// Across services. The trigger is local: the decision sent downstream stays
-// "not sampled", so the trace holds the spans of this process (the lines of
-// the other services carry the same id as trace_unsampled_id).
-// [Processor.Trigger] is where a bus between the services plugs in:
-// it exports a trace another service asked for, and
-// [Processor.OnLocalTrigger] tells the bus what this one triggered.
-//
-// At sample ratio 1 with trusted parents nothing is unsampled and the arena
-// stays empty.
+// Triggers are local and downstream sampling decisions remain unsampled. Use
+// [Processor.Trigger] and [Processor.OnLocalTrigger] to connect services.
 package retro
 
 import (
@@ -208,11 +183,8 @@ func (p *Processor) IsTriggered(traceID trace.TraceID) bool {
 	return p.arena.isTriggered(traceID)
 }
 
-// OnLocalTrigger calls observer with the id of every trace this process
-// triggers by itself (a warn / error line) and that the rate limit accepted
-// — what a bus would tell the other services. One observer per process:
-// false when there is one already. It runs on the goroutine that wrote the
-// log line and must not block.
+// OnLocalTrigger registers one observer for accepted local trace triggers.
+// It runs on the logging goroutine and must not block.
 func (p *Processor) OnLocalTrigger(observer func(trace.TraceID)) bool {
 	return p.observer.CompareAndSwap(nil, &observer)
 }

@@ -22,32 +22,16 @@ import (
 //	db_query_duration_seconds{operation}                    Exec / Query / QueryRow / SendBatch / CopyFrom latency
 //	db_query_errors_total{operation}                        of those, the ones that failed
 //
-// The names are the workspace's metrics contract (docs/METRICS.md), shared
-// with nodejs-basics. db_pool_connections{state="in_use"} at
-// db_pool_max_connections is the "pool exhausted" signal;
-// db_pool_acquires_waited_total climbing says requests feel it, and the wait
-// counter turns it into seconds of wait per second. What the server itself
-// sees (backends, locks, replication) is postgres-exporter's job, not ours.
+// Metric names follow docs/METRICS.md. Server internals require a separate
+// Postgres exporter.
 //
-// operation is the name the caller put on the context with [WithOperation]
-// ("tasks.create"), or, when there is none, the statement's leading keyword
-// in lower case ("select", "insert", …), "batch" for a SendBatch and "copy"
-// for a CopyFrom — bounded either way, never the SQL text. The statements
-// that delimit a transaction (begin, commit, rollback, savepoint, release)
-// are always under their keyword: [DB.InTx] sends them with the caller's
-// context, and under its name they would count as that operation's queries.
+// operation comes from [WithOperation], or from the statement keyword, "batch",
+// or "copy"; SQL text is never a label. Transaction control statements always
+// use their keyword. Each batch is one observation. Failures before connection
+// acquisition increment errors without a duration observation; raw DB.Pool
+// calls have neither.
 //
-// A batch is one observation, from SendBatch to the Close of its results. A
-// call through [DB.Conn] or [DB.InTx] that fails before it has a connection
-// (the pool exhausted until the deadline, the pool closed) counts in
-// db_query_errors_total under its operation — "begin" for an InTx — and has
-// no observation in the histogram, so in such a moment the errors of an
-// operation can outnumber its observations. Calls on the raw [DB.Pool] that
-// fail this way are in neither metric.
-//
-// Two DBs in one process have the same metric names. To register both on one
-// registry, wrap the registry for each of them — for every one, not only the
-// second:
+// When registering multiple pools, give every one a distinct constant label:
 //
 //	prometheus.WrapRegistererWith(prometheus.Labels{"pool": "replica"}, reg).MustRegister(replica.Collectors()...)
 func (db *DB) Collectors() []prometheus.Collector {
@@ -190,13 +174,9 @@ func (m *queryMetrics) end(ctx context.Context, err error) {
 	}
 }
 
-// attempt is how a call made through [DB.Conn] or [DB.InTx] learns whether it
-// got as far as a connection. pgx calls its tracer only there, so a call that
-// failed earlier — no free connection before the deadline, a closed pool, a
-// transaction already over — would be in no query metric. The tracer marks
-// the attempt it finds on the context of the call, on the goroutine of the
-// call and before the call returns; an attempt left unmarked is counted as a
-// failed query by [queryMetrics.missed].
+// attempt records whether a call reached a connection. The tracer marks it on
+// the call's context; queryMetrics.missed counts unmarked attempts as failures
+// without duration observations.
 type attempt struct{ traced bool }
 
 type attemptKey struct{}

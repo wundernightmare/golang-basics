@@ -54,20 +54,11 @@ func (c *Cache) Publish(ctx context.Context, channel, message string) error {
 	return nil
 }
 
-// Subscribe delivers the messages published on channel to onMessage until ctx
-// is done, and returns ctx's error then (or the error that ended the
-// subscription for good — [ErrClosed] when that was [Cache.Close]; nil if the
-// channel was unsubscribed on a connection that stayed healthy).
-//
-// Pub/Sub is at most once, and Subscribe reconnects and resubscribes on its
-// own for as long as ctx lives — pausing between attempts as
-// resubscribeDelay says, from the shortest pause again after every
-// subscription the server confirmed — so messages published while the
-// connection was down are lost without any error here. onSubscribed is the signal for that: it runs every time the
-// subscription is (re-)established — the first time included — and whatever
-// the subscriber derived from earlier messages must be treated as incomplete
-// from that point. Both callbacks run on the connection's read loop: they
-// must be fast and must not call back into the cache.
+// Subscribe delivers channel messages until ctx ends, a permanent error occurs,
+// or the channel unsubscribes cleanly. Delivery is at most once; reconnects lose
+// intervening messages. onSubscribed runs after every subscription or
+// resubscription so derived state can be reset. Callbacks run on the connection
+// read loop and must be fast and not call back into the cache.
 func (c *Cache) Subscribe(ctx context.Context, channel string, onMessage func(message string), onSubscribed func()) error {
 	// failed counts the attempts since the server last confirmed the
 	// subscription, so that every outage starts from the shortest pause.

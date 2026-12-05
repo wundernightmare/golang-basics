@@ -1,16 +1,6 @@
-// Package rdkafka is the librdkafka provider of libs/kafka, through
-// confluent-kafka-go — the same engine as nodejs-basics'
-// @confluentinc/kafka-javascript. It needs cgo; the bundled librdkafka is
-// linked statically (the image builds a fully static musl binary, so the
-// runtime stays distroless/static). Import it for its side effect to link it:
-//
-//	import _ "github.com/wundernightmare/golang-basics/libs/kafka-rdkafka"
-//
-// Every libs/kafka key is written as a librdkafka property (config.go);
-// any other property can be passed through KAFKA_*_EXTRA_PROPERTIES.
-// Client metrics come from librdkafka's statistics (statistics.interval.ms),
-// its log lines go to slog. See libs/kafka's README for when to pick it over
-// libs/kafka-franz.
+// Package rdkafka registers the cgo librdkafka provider when imported for side
+// effects. It supports all KAFKA_*_EXTRA_PROPERTIES, librdkafka statistics, and
+// slog logging. See libs/kafka's README for provider selection.
 package rdkafka
 
 import (
@@ -126,10 +116,8 @@ func newProducer(cfg kafka.Config, log *slog.Logger, role string) (*producer, er
 // replaces the client underneath; librdkafka reconnects on its own
 // otherwise.
 //
-// Every call into the client holds mu for reading and finds the client in
-// p.cl under it; replacing or closing the client takes mu for writing. So a
-// client is never closed (rd_kafka_destroy) while a call is still inside it,
-// and nothing is created after Close.
+// mu prevents client replacement or destruction while a call is inside it and
+// prevents new clients after Close.
 type producer struct {
 	cfg   kafka.Config
 	props ckafka.ConfigMap
@@ -310,10 +298,8 @@ func (p *producer) Ping(ctx context.Context) error {
 
 func (p *producer) Stats() kafka.ClientStats { return p.stats.clientStats(p.cfg) }
 
-// Close implements kafka.ProducerClient: no call is inside the client once
-// it holds the write lock, and none starts after; then it flushes what is
-// queued, closes the client and waits for its pumps and for a replacement
-// that was under way.
+// Close blocks new calls, flushes queued records, and waits for pumps and any
+// replacement before destroying the client.
 func (p *producer) Close() {
 	p.mu.Lock()
 	if p.closed {
@@ -400,10 +386,8 @@ type consumer struct {
 	calls sync.WaitGroup
 }
 
-// closeWait bounds how long Close waits for a call still inside librdkafka
-// (a commit waiting on an unreachable coordinator) before giving up on the
-// client: destroying it under a running call would crash the process, so
-// past this the handle is left to the exiting process instead.
+// closeWait bounds shutdown waits. Beyond it, the handle is left to the exiting
+// process rather than destroyed under a running call.
 var closeWait = 30 * time.Second //nolint:gochecknoglobals // a variable so internal tests can shorten it
 
 func toPartitions(tps []ckafka.TopicPartition) []kafka.TopicPartition {
@@ -445,14 +429,9 @@ func (c *consumer) rebalance(cl *ckafka.Consumer, ev ckafka.Event) error {
 // maxPollErrors bounds the fetch errors one Poll returns next to its records.
 const maxPollErrors = 8
 
-// Poll implements kafka.ConsumerClient: wait (in short slices, to notice
-// ctx and Close) for a first record, then take whatever is already queued up
-// to maxRecords. An error with nothing fetched yet ends the call: with the
-// brokers away librdkafka reports errors and no records, and a Poll that
-// kept waiting would hold them back for as long as the outage lasts.
-//
-// It is counted in calls like the calls from outside the loop, so a Close
-// from another goroutine waits for it to leave librdkafka.
+// Poll waits in slices for a first record, then drains up to maxRecords. It
+// returns fetch errors promptly instead of hiding an outage behind an empty
+// poll. Close waits for the call to leave librdkafka.
 func (c *consumer) Poll(ctx context.Context, maxRecords int) ([]kafka.Message, error) {
 	c.mu.Lock()
 	if c.closing {
@@ -552,11 +531,8 @@ func toMessage(e *ckafka.Message) kafka.Message {
 	return m
 }
 
-// Commit implements kafka.ConsumerClient. librdkafka's commit takes no
-// context; ctx bounds only the wait for it — the call itself is counted until
-// it returns, so Close never destroys the client under it. During Close (the
-// revoke callback commits what was processed) it waits for the call: the
-// client is destroyed right after the callback.
+// Commit waits for librdkafka's context-free commit under ctx. Close waits for
+// it before destroying the client.
 func (c *consumer) Commit(ctx context.Context, offsets []kafka.Offset) error {
 	tps := make([]ckafka.TopicPartition, len(offsets))
 	for i, o := range offsets {

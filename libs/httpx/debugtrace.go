@@ -8,25 +8,10 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// A debug trace is a request traced and logged in every service it passes
-// through, whatever the sampling ratio:
-//
-//  1. Ingress. A request with a valid [DebugTokenHeader] is marked by
-//     [ForceTrace] before its server span starts. The sampler of libs/otelx
-//     samples a span started under such a context and puts the mark
-//     [DebugTraceStateKey] into its tracestate.
-//  2. Propagation. The mark travels with traceparent / tracestate — HTTP
-//     headers, gRPC metadata, Kafka headers; the sampled flag makes every
-//     service downstream export its spans (they follow the parent).
-//  3. Downstream. A server span or a Kafka process span whose own context
-//     carries the mark ([IsDebugTrace]) turns [WithDebugLogging] on for that
-//     unit of work: its records pass whatever the level and the log sampler.
-//
-// The mark is two headers any client can send, so a server follows the mark
-// of an incoming request only when told that its callers are its own
-// services (Config.DebugTraceTrustRemote); otherwise it drops the mark before
-// its span starts, and only its own debug token sets one. Kafka headers are
-// written by the services themselves and are followed as they are.
+// [ForceTrace] and [DebugTraceStateKey] force sampling and debug logging across
+// HTTP, gRPC, and Kafka propagation. Remote marks are followed only with
+// Config.DebugTraceTrustRemote; otherwise they are stripped before span start.
+// Kafka marks are trusted because services write them.
 
 // The mark of a debug trace in tracestate: libs/otelx's sampler writes it,
 // [IsDebugTrace] reads it.

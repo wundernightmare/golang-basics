@@ -11,17 +11,9 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// The memory of the package: encoded spans in byte rings of a fixed size.
-//
-// A shard is one ring of bytes, allocated once at its full size and never
-// grown. A span is appended as a record — a small header and the bytes of
-// the codec — and when the ring has no room the oldest records leave.
-// Nothing else is kept per span, so the size configured is the memory used,
-// and it is memory without pointers: the garbage collector never scans it.
-//
-// A trace lives in one shard (by a hash of its id, seeded per process — an
-// id that arrives over HTTP is the client's choice), so ending a span and
-// triggering a trace each take one lock, and a trigger walks one ring.
+// Fixed-size, pointer-free byte rings hold encoded spans and evict oldest first.
+// A process-seeded trace hash assigns each trace to one shard, so span completion
+// and trace triggering each require one lock and scan one ring.
 const (
 	shardsMax = 64
 	// shardMinBytes is the least a shard holds, so a small buffer has fewer

@@ -34,21 +34,10 @@ type LogConfig struct {
 	SampleTick       time.Duration // window for the counters (default 1s)
 }
 
-// NewLogger builds a [slog.Logger] writing one line per record to stdout, in
-// JSON (the default), JSON with Elastic Common Schema field names ("ecs":
-// @timestamp, log.level, message, service.name, trace.id, error.message, …)
-// or text. Whatever the format, private data is masked in every attribute —
-// by key name and by shape, see [LogConfig].RedactKeys and the rules of
-// [Redact] — before the record is written. Every record gets trace_id / span_id attributes
-// when the context carries an active OpenTelemetry span and request_id when
-// it carries one of the server's requests — pass the request or message
-// context via the *Context methods (log.InfoContext(ctx, …)) — and debug/info
-// records are sampled per cfg. The output is plain stdout so any log
-// collector that tails container output picks it up unchanged.
-//
-// The level is not fixed: [LogLevelOf] (or [Server].LogLevel) changes it at
-// runtime, and a context marked by [WithDebugLogging] bypasses it and the
-// sampler for the records emitted with it.
+// NewLogger writes JSON, ECS JSON, or text slog records. Attributes are redacted;
+// context-aware methods add trace, span, and request IDs. cfg controls debug/info
+// sampling. [LogLevelOf] changes the level at runtime, and [WithDebugLogging]
+// bypasses both level and sampling.
 func NewLogger(cfg LogConfig) *slog.Logger {
 	level := newLogLevel(parseLevel(cfg.Level))
 	ecs := strings.EqualFold(cfg.Format, "ecs")
@@ -101,18 +90,9 @@ func parseLevel(level string) slog.Level {
 	}
 }
 
-// ctxHandler stamps what the context knows about the unit of work onto every
-// record: trace_id / span_id when it carries a valid span, request_id when
-// it carries one of the server's requests. A log line can then be joined to
-// its trace, or to the client's X-Request-Id, by any backend without the call
-// sites knowing about either.
-//
-// The attributes always land at the top level of the record, also under a
-// logger built with WithGroup: a backend joins on a top-level trace_id, and
-// {"db":{"trace_id":…}} would be invisible to it. Attrs and groups added
-// before any group are delegated to the inner handler straight away (the hot
-// path stays allocation-free); once a group is open the operations are
-// replayed per record on top of the context attributes instead.
+// ctxHandler adds top-level trace, span, and request IDs, including under
+// WithGroup. Pre-group attributes delegate directly; later groups and attributes
+// are replayed per record after context IDs.
 type ctxHandler struct {
 	inner    slog.Handler   // with every pre-group WithAttrs applied
 	ops      []handlerOp    // WithAttrs / WithGroup calls after the first group, in order

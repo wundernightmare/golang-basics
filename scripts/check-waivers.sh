@@ -1,21 +1,7 @@
 #!/bin/sh
-# check-waivers.sh — fail on any expired, time-boxed waiver.
-#
-#   scripts/check-waivers.sh            # today (UTC)
-#   TODAY=2026-10-01 scripts/check-waivers.sh
-#
-# Every waiver in this repo (CVE ignores in .grype.yaml / osv-scanner.toml,
-# oasdiff exceptions in api/oasdiff-breaking.ignore, pnpm
-# minimumReleaseAgeExclude, lint exclusions, …) carries a removal trigger. When
-# that trigger is a date, write it as `Remove after YYYY-MM-DD` and this script
-# turns it into a gate: once the date has passed, `just sec` and the CI `sast`
-# job fail until the waiver is removed or consciously re-dated.
-#
-# Scans every tracked and untracked-but-not-ignored text file (git grep), so a
-# new waiver file needs no registration here. Markdown is skipped: docs talk
-# about the convention, they do not carry waivers.
-#
-# POSIX sh + awk (the CI job runs it in the semgrep image).
+# Fails when a non-Markdown file contains an expired "Remove after YYYY-MM-DD"
+# waiver. Usage: [TODAY=YYYY-MM-DD] scripts/check-waivers.sh
+# Scans tracked and untracked, non-ignored files with POSIX sh and awk.
 set -eu
 
 root="$(cd "$(dirname "$0")/.." && pwd)"

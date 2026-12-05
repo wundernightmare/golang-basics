@@ -27,11 +27,8 @@ const (
 	codeDeadlockDetected     = "40P01"
 )
 
-// ErrTxOptions is returned by a nested [DB.InTx] that asks for a guarantee
-// the transaction it would join cannot give: a stricter isolation level than
-// the outer unit runs at, or [WithRetry] (only the outermost unit can be run
-// again). Failing is the point: the alternative is a use case that believes
-// it is SERIALIZABLE and is not.
+// ErrTxOptions rejects nested [WithRetry] or isolation stricter than the outer
+// transaction, preventing silently weaker guarantees.
 var ErrTxOptions = errors.New("pgx: nested unit of work asks for more than the outer transaction gives")
 
 // Querier is what a repository runs its statements on: the part of the pgx
@@ -145,23 +142,9 @@ func (db *DB) unit(ctx context.Context) *unit {
 	return u
 }
 
-// Conn returns what to run a statement on: the transaction of the unit of
-// work ctx belongs to (see [DB.InTx]), or the pool when there is none.
-// Repositories call it for every statement instead of holding a pool or
-// taking a pgx.Tx parameter:
-//
-//	func (r *Tasks) Insert(ctx context.Context, t Task) error {
-//		_, err := r.db.Conn(ctx).Exec(ctx, `INSERT INTO tasks …`, t.ID, t.Title)
-//		return err
-//	}
-//
-// Unless DB_OP_TIMEOUT is zero, each call on the result runs under that
-// deadline on top of ctx's own: waiting for a connection, the statement, and
-// reading its result — until Rows are closed or exhausted, a Row is scanned,
-// BatchResults are closed. It is what ends a call whose context has no
-// deadline when the pool is exhausted or the server stops answering. A call
-// that fails before it has a connection counts in db_query_errors_total (see
-// [DB.Collectors]).
+// Conn selects the transaction associated with ctx by [DB.InTx], or the pool.
+// DB_OP_TIMEOUT bounds connection acquisition, statements, and result reading
+// in addition to ctx. Failures before acquisition increment db_query_errors_total.
 func (db *DB) Conn(ctx context.Context) Querier {
 	var q Querier = db.pool
 	if u := db.unit(ctx); u != nil {
@@ -171,37 +154,16 @@ func (db *DB) Conn(ctx context.Context) Querier {
 	return conn{q: q, db: db}
 }
 
-// InTx runs work as one unit of work: everything it does through [DB.Conn]
-// with the context it is given happens in a single transaction, committed
-// when work returns nil and rolled back when it returns an error or panics.
+// InTx runs work in one transaction through [DB.Conn], committing on nil and
+// rolling back on error or panic. The work error is returned unchanged.
 //
-//	err := db.InTx(ctx, func(ctx context.Context) error {
-//		if err := tasks.Insert(ctx, task); err != nil {
-//			return err
-//		}
+// Nested calls join the outer transaction. They reject stricter isolation and
+// [WithRetry] with [ErrTxOptions]; nested [ReadOnly] is not enforced. Propagate
+// nested errors unless using [WithSavepoint]. Unit contexts are single-goroutine
+// because pgx connections do not support concurrent use.
 //
-//		return outbox.Enqueue(ctx, event) // same transaction
-//	})
-//
-// The error of work is returned as it is. Called inside another unit of the
-// same DB, InTx joins it: there is one transaction, the outermost InTx
-// commits it. The inner call cannot change the transaction, so one that asks
-// for more than it has — a stricter [WithIsolation], or [WithRetry] — fails
-// with [ErrTxOptions] before its function runs; [ReadOnly] on an inner call
-// is not enforced. An error the inner function returns rolls everything back only if the
-// outer function returns it too — which it must, unless the inner call used
-// [WithSavepoint]: a failed statement leaves a PostgreSQL transaction
-// aborted, and its commit fails with [pgx.ErrTxCommitRollback].
-//
-// The context of a unit belongs to one goroutine at a time: a transaction is
-// one connection, and pgx does not allow concurrent use of it.
-//
-// When Commit itself fails because the connection was lost, the outcome is
-// unknown — the server may have committed. Hooks do not run in that case.
-//
-// DB_OP_TIMEOUT bounds the begin (which waits for a connection) and the
-// commit, each on its own, and every statement work runs through [DB.Conn];
-// the unit as a whole lasts as long as ctx and work allow.
+// A lost connection during commit leaves the outcome unknown and skips hooks.
+// DB_OP_TIMEOUT separately bounds begin, commit, and DB.Conn statements.
 func (db *DB) InTx(ctx context.Context, work func(ctx context.Context) error, opts ...TxOption) error {
 	var applied txOptions
 	for _, opt := range opts {
@@ -242,20 +204,11 @@ func (db *DB) InTx(ctx context.Context, work func(ctx context.Context) error, op
 	}
 }
 
-// AfterCommit registers fn to run once the unit of work ctx belongs to has
-// committed — the place for what must not happen for a transaction that
-// rolls back and cannot be rolled back itself: invalidating a cache, waking
-// a relay, publishing a notification. Hooks run in registration order, on
-// the goroutine that called [DB.InTx], with the context InTx was called
-// with: the transaction is over, [DB.Conn] is the pool again. A hook cannot
-// fail the unit — it has committed — so it handles its own errors; a hook
-// that panics takes the hooks after it with it.
-//
-// Outside a unit of work there is nothing to wait for and fn runs at once,
-// so a repository can call AfterCommit without knowing how it is used.
-//
-// A hook is not durable: a process that dies between the commit and the hook
-// never runs it. What must happen goes into the transaction (an outbox row).
+// AfterCommit runs fn after the unit commits, or immediately outside one.
+// Hooks run in registration order on the InTx caller's goroutine and context.
+// They cannot fail the committed unit; a panic skips later hooks. Hooks are
+// not durable: required side effects belong in the transaction, such as an
+// outbox row.
 func (db *DB) AfterCommit(ctx context.Context, fn func(ctx context.Context)) {
 	if u := db.unit(ctx); u != nil {
 		u.add(fn)

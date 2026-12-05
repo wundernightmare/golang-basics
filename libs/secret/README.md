@@ -112,17 +112,10 @@ file:
 
 ## Fingerprint
 
-A set secret renders as `[redacted:f52fbd32]`: the hex is `Fingerprint()`, the
-first four bytes of its SHA-256 — the same thing
-`printf %s "$SECRET" | sha256sum | cut -c1-8` prints. It answers "did the
-rotation reach this pod?" and "do these two instances hold the same key?" from
-a log line or `/admin/config`, without showing the secret.
-
-It is unsalted on purpose — salted per process it could not be compared
-between instances. The cost: 32 bits of a digest are enough to confirm an
-offline guess, so a logged fingerprint makes a *weak, guessable* password
-checkable against a dictionary. For generated tokens and keys it reveals
-nothing; do not use human-chosen passwords as service secrets.
+`Fingerprint()` returns the first four bytes of the secret's SHA-256 in hex,
+allowing rotation and identity comparisons without exposing the secret. It is
+unsalted so instances can compare it, but it can confirm offline guesses of weak
+passwords. Use generated secrets, not human-chosen passwords.
 
 ## Comparing
 
@@ -130,17 +123,10 @@ nothing; do not use human-chosen passwords as service secrets.
 if !cfg.AdminToken.Equal(presented) { /* 401 */ }
 ```
 
-`Equal` compares SHA-256 digests with `subtle.ConstantTimeCompare`: it takes
-as long whether the values differ in the first byte, the last, or in length
-(hashing a value takes time proportional to its own length, nothing more is
-told). No test holds this: timing is not something a functional test sees,
-and a plain `==` in its place passes the suite — it is kept by review. An unset
-secret equals nothing, `""` included.
-
-`a.EqualTo(b)` is the same comparison between two `String`s, with no
-`Expose()` at the call site; two unset secrets are not equal either. `==` on
-two `String`s compares identity, not content — use `Equal` / `EqualTo`, or
-`reflect.DeepEqual` / `assert.Equal` in tests.
+`Equal` compares SHA-256 digests in constant time; hashing still reveals value
+length. Unset secrets match nothing, including `""`. `EqualTo` compares two
+`String` values without `Expose`; `==` compares identity instead, so use these
+methods or `reflect.DeepEqual` in tests.
 
 ## What it does not do
 

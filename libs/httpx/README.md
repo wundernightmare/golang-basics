@@ -1,12 +1,7 @@
 # httpx
 
-Shared HTTP-server scaffolding for golang-basics services — the example
-**common library** of this monorepo (the Go analogue of a shared crate like
-`worker-core` / `telemetry` in the Rust sibling repo). It is built on the
-standard library's `net/http` and the Go 1.22+ `ServeMux` (method + pattern
-routes, `r.PathValue`); it pulls in no web framework.
-
-It packages the boilerplate every service otherwise re-writes:
+Shared HTTP-server scaffolding built on `net/http` and Go 1.22+ `ServeMux`,
+without a web framework:
 
 | Concern            | What you get                                                                 |
 | ------------------ | ---------------------------------------------------------------------------- |
@@ -124,15 +119,10 @@ of the runtime killing the process mid-flight:
 g.Go(srv.Guard("outbox-relay", ctx, relay.Run))
 ```
 
-A service whose requests depend on a background worker (a relay, a batch
-writer) runs both with `srv.RunWith`: the server drains first, the workers —
-each under `Guard` — are stopped only after it has, and the first failure of
-any of them stops the rest in that order. A worker that answers the stop with
-`return ctx.Err()` has not failed: once the server has stopped, a worker's
-`context.Canceled` is not an error of `RunWith`. The workers have
-`HTTP_SHUTDOWN_TIMEOUT` to return once they are told to stop; past it
-`RunWith` returns an error naming those still running, instead of waiting for
-a worker that ignores its context.
+`srv.RunWith` drains the server before stopping workers, allowing in-flight
+requests to finish dependent work. The first failure stops the others; a worker
+returning `ctx.Err()` after shutdown is not an error. Workers must stop within
+`HTTP_SHUTDOWN_TIMEOUT` or are named in the error.
 
 ```go
 err := srv.RunWith(ctx,
@@ -152,27 +142,11 @@ under Elastic Common Schema names — `@timestamp`, `log.level`, `message`,
 `error.stack_trace`, `ecs.version` — so an Elastic pipeline needs no rename
 step; `text` is for a terminal.
 
-**Private data is masked in every attribute, in every format**, before the
-line is written:
-
-- by key: an attribute whose name says it is a secret — `password`, `token`,
-  `secret`, `api_key`, `authorization`, `credential`, `dsn`, … (the list
-  `Redact` uses) — or is listed in `LOG_REDACT_KEYS` (`email,phone,card` —
-  the private data of your domain) is logged as `[redacted]`. Under a built-in
-  name a number or a boolean passes (`max_tokens`); under a listed key it is
-  hidden as well, unless it is zero;
-- by shape: a URL with credentials or a secret query parameter, and a keyword
-  DSN with a password, are masked wherever they appear — under any key, and
-  anywhere inside an error's text (`Get "https://api/x?token=[redacted]": dial
-  tcp …`);
-- headers (`Authorization`, `Cookie`, `Set-Cookie`, anything named like a
-  secret), string maps, lists and structs are masked entry by entry, and every
-  attribute of a group whose name says it is a secret is hidden like one.
-
-Numbers, booleans and durations pass whatever their key (`max_tokens: 4096`
-is not a secret). The **message is not rewritten**: do not format secrets
-into it. Masking by key over-redacts on purpose — an attribute called `auth`
-or `token_type` is hidden too; name it otherwise if it must be read.
+**Private data is masked in every attribute:** secret-looking names and
+`LOG_REDACT_KEYS` become `[redacted]`. Built-in names preserve ordinary scalars
+such as `max_tokens`; explicitly listed keys also hide nonzero numbers and
+booleans. URLs, DSNs, headers, maps, structs, lists, and secret-named groups
+are masked recursively. Messages themselves are not scanned.
 
 ## Errors: problem+json
 
@@ -230,24 +204,13 @@ listening" log line says `guard=bearer` or `guard=off`.
 
 ## Runtime debugging
 
-**One tenant, not everyone.** `PUT /admin/debug-subjects/{subject}?ttl=15m`
-puts a tenant or a user under investigation; the service says who a request
-is for — `ctx = srv.DebugSubject(ctx, tenantID)`, in its authenticator — and
-that subject's requests are logged at debug level, unsampled, and their span
-carries `debug.subject`, which the tail-sampling collector keeps
-(`docker/observability/otel-collector.yml`). A request the head sampler did
-not sample is exported all the same through the retroactive buffer of
-[`libs/otelx`](../otelx#retroactive-sampling-the-trace-of-a-failure-the-ratio-dropped)
-— the spans of this service; the subject is known only after the request's
-span started, so the services behind still see "not sampled". Everyone else
-is untouched. `ttl` is
-required and capped at `LOG_LEVEL_MAX_TTL`; the list is per process (add the
-subject on each replica) and holds at most a hundred.
+**One tenant, not everyone.** `/admin/debug-subjects/{subject}` enables
+temporary debug logging and `debug.subject` tracing for one caller through
+`srv.DebugSubject`. The retro buffer can recover the local trace, but downstream
+spans remain unsampled. TTL is required and capped; state is process-local.
 
-**Log level for a while.** Every change expires — `ttl` defaults to and is
-capped at `LOG_LEVEL_MAX_TTL` (24h) — so a debug level nobody remembered to
-turn off cannot fill a disk. The change and the revert are logged at warn
-regardless of the level in effect.
+**Log level for a while.** Runtime changes always expire at `LOG_LEVEL_MAX_TTL`
+and are logged with their reversion.
 
 ```sh
 curl -X PUT 'localhost:9080/admin/log-level?level=debug&ttl=30m' -H "Authorization: Bearer $ADMIN_TOKEN"
@@ -288,33 +251,12 @@ retroactive buffer — and `trace_unsampled_id` otherwise (ECS: `trace.id` /
 `trace.unsampled_id`). Search by either to find the lines of a request;
 only the first opens a trace.
 
-**The effective config.** `GET /admin/config` shows what the process runs
-with — after YAML, env and defaults — through `httpx.Redact`:
-
-- fields and map keys named like a secret (`password`, `passwd`, `pwd`,
-  `secret`, `token`, `api_key`, `private_key`, `credential`, `dsn`, `auth`,
-  `cert`, `keystore`, `passphrase` — in the Go name or in the yaml / json
-  name) or tagged `secret:"true"` become `[redacted]` (an empty value stays
-  empty); a struct, slice or map under such a name is redacted as a whole;
-  `secret:"false"` opts a false positive out;
-- the libs' own credentials are that type — `ADMIN_TOKEN`, `DEBUG_TOKEN`,
-  `DB_PASSWORD`, `VALKEY_PASSWORD`, `KAFKA_SASL_PASSWORD`,
-  `S3_SECRET_ACCESS_KEY` — so they are also safe in a log line or a `%+v` of
-  the config, not only here;
-- a field of a secret *type* ([`secret.String`](../secret)) is redacted whatever its
-  name or tags say, and shown as `[redacted:1a2b3c4d]` — a short SHA-256
-  fingerprint that changes when the secret does; the type also keeps the value
-  out of logs and `fmt`;
-- the password of a URL with userinfo becomes `xxxxx`
-  (`postgres://app:xxxxx@db/app`, also when `net/url` cannot parse it), secret-looking query parameters
-  (`?sslpassword=`, `?token=`, `?api_key=`, `?X-Amz-Signature=`, and the whole names `sig`, `key`, `code`) become `[redacted]`, and so does
-  the password pair of a libpq keyword DSN (`host=db password=[redacted]`);
-- durations read as `10s`, a `url.URL` and a type with a text form of its own
-  (`netip.Addr`) as that text, masked like any other string; fields are named
-  by their yaml tag.
-
-Pass your service's config with `httpx.WithConfig(cfg)`; without it the
-endpoint shows the `httpx.Config` the server was built with.
+**The effective config.** `GET /admin/config` redacts secret-looking fields,
+map keys, and `secret.String` values while preserving empty values. `secret:"true"`
+forces redaction and `secret:"false"` opts out. URL credentials, secret query
+parameters, and libpq passwords are masked inside other strings. Durations and
+text-marshaled types use their text forms; field names prefer YAML tags. Use
+`httpx.WithConfig` to show a service config instead of the server default.
 
 ## Trusted proxies
 
@@ -372,38 +314,18 @@ OTel meter is never installed.
 
 ## Graceful shutdown
 
-When the context passed to `Run` is cancelled (`SignalContext` cancels it on
-the first SIGINT/SIGTERM and then releases the handler, so a second signal
-kills the process immediately):
-
-1. readiness flips to 503, so load balancers stop sending new connections;
-2. `HTTP_SHUTDOWN_DELAY` passes while requests are still served — the time
-   the readiness change takes to propagate;
-3. the API listener drains within `HTTP_SHUTDOWN_TIMEOUT`; requests still
-   running after that have their contexts cancelled and their connections
-   closed, `Run` waits up to two seconds for their handlers to return (so
-   that what `main` closes next is not in use by a handler rolling back) and
-   returns an error;
-4. the admin listener stops last, so probes answer throughout; the forced
-   close of step 3 does not cancel what it is serving.
-
-A clean shutdown returns nil. A port in use is returned by `Run` directly; a
-listener that fails later ends `Run` with its error at once, without waiting
-out step 2. A `Server` runs once: a second `Run` is an error.
+On cancellation, `Run` marks readiness failed, waits `HTTP_SHUTDOWN_DELAY`,
+drains the API within `HTTP_SHUTDOWN_TIMEOUT`, then stops admin last. Remaining
+requests are cancelled and given a short unwind budget. `SignalContext` restores
+default handling after the first signal so a second terminates immediately.
+A `Server` runs once.
 
 ## Configuration
 
-`LoadConfig(prefix)` reads the environment; `LoadYAML(path, prefix, &cfg)`
-reads an optional YAML file and overlays the environment, with the precedence
-**env > yaml > envDefault > zero**. Unknown YAML keys are an error, and so is a
-second YAML document in the file. A key a section no longer reads is an error
-too, when the section names it: a struct with
-`RetiredKeys() map[string]string` (old key → what to set instead; `pgx.Config`,
-`s3.Config` and `otelx.Config` have one) has those keys looked up in the
-environment, under the prefix it is loaded with. A service config embeds the lib configs
-instead of copying fields — without an `envPrefix`: the keys of a lib config
-carry their own namespace (`DB_HOST`, `KAFKA_BROKERS`), and a prefix on the
-field would be added to it (`TASKS_DB_DB_HOST`):
+`LoadConfig` reads the environment; `LoadYAML` applies env > YAML > envDefault
+> zero. Unknown keys, multiple documents, and keys listed by a section's
+`RetiredKeys` are errors. Embedded library configs need no `envPrefix` because
+their keys already include namespaces.
 
 ```go
 type Config struct {

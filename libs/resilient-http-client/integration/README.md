@@ -1,9 +1,7 @@
 # resilient-http-client / integration
 
-The client against real servers, over real protocols, through a network that
-fails on purpose. A Go module of its own, inside the client's folder:
-testcontainers, the Docker client, Toxiproxy and an HTTP/3 implementation are
-this module's dependencies and never appear in the client's `go.mod`.
+Integration tests for the client across HTTP/1.1–3, TLS, and network faults.
+This separate module keeps test dependencies out of the client.
 
 ```sh
 just mod libs/resilient-http-client/integration test   # from the repo root; needs Docker

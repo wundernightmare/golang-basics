@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/bits"
+	"net/url"
 	"time"
 
 	"github.com/caarlos0/env/v11"
@@ -23,22 +24,14 @@ const (
 	CompareAndSetLua CompareAndSetMode = "lua"
 )
 
-// Config is the Valkey client configuration, populated from the environment
-// with a per-service prefix (e.g. "TASKS_"), or from YAML when a service
-// embeds it in its own config (field `Valkey valkey.Config` tagged yaml:"valkey", no
-// envPrefix: the keys already carry VALKEY_).
+// Config is Valkey client configuration loaded from environment or YAML with
+// a service prefix such as "TASKS_". An empty address disables the client.
 //
-// Two ways to point at a server, in precedence order (one is required; there
-// is no default address, so a service can treat Valkey as optional — on when
-// an address is set):
-//
-//  1. A connection URL in <PREFIX>VALKEY_URL (e.g. "valkey://:pw@host:6379/0"
-//     or the redis:// scheme; valkeys:// and rediss:// are TLS). When set,
-//     the discrete fields are ignored. Several addresses (addr=) select a
-//     cluster; master_set= selects Sentinel and the addresses are its sentinels.
-//  2. The discrete Addr/Username/Password/DB fields for one standalone server.
-//
-// TLS, CAFile and the client certificate apply to both. A cluster uses DB 0.
+// VALKEY_URL overrides the discrete fields. Its addr parameters select a
+// cluster; master_set selects Sentinel. valkeys:// and rediss:// enable TLS.
+// skip_verify is rejected; use CAFile for a private CA. Otherwise the discrete
+// fields select one standalone server. TLS settings apply to both forms;
+// clusters use DB 0.
 //
 // Keys (with the "TASKS_" prefix as an example):
 //
@@ -70,54 +63,28 @@ type Config struct {
 	Username string        `env:"VALKEY_USERNAME" yaml:"username"`
 	Password secret.String `env:"VALKEY_PASSWORD" yaml:"password"`
 	DB       int           `env:"VALKEY_DB" envDefault:"0" yaml:"db"`
-	// TLS turns TLS on, for the URL form too: a valkey:// URL is then dialled
-	// as valkeys:// would be. The server's name is verified against the host
-	// of the address.
+	// TLS enables TLS with either configuration form and verifies the dialled host.
 	TLS bool `env:"VALKEY_TLS" envDefault:"false" yaml:"tls"`
-	// CAFile is the trust store of the TLS connection — it replaces the
-	// system roots, it does not add to them. Set without TLS (the flag or a
-	// TLS scheme in the URL) it is a config error, not an ignored key.
+	// CAFile replaces system roots with a PEM bundle and requires TLS.
 	CAFile string `env:"VALKEY_CA_FILE" yaml:"ca_file"`
-	// CertFile and KeyFile are the certificate (PEM, the chain after it) and
-	// the private key the client presents to a server that asks for one
-	// (mTLS). Both or neither, and only with TLS on. They are read when the
-	// client is built: a rotated pair reaches the server after a restart.
+	// CertFile and KeyFile configure mTLS as a pair and are read at startup.
 	CertFile    string        `env:"VALKEY_CERT_FILE" secret:"false" yaml:"cert_file"`
 	KeyFile     string        `env:"VALKEY_KEY_FILE" secret:"false" yaml:"key_file"`
 	DialTimeout time.Duration `env:"VALKEY_DIAL_TIMEOUT" envDefault:"5s" yaml:"dial_timeout"`
-	// OpTimeout bounds every command [Cache] sends through its own methods
-	// (the readiness PING and a subscription aside, see [Cache]). Without it a cache that
-	// does not answer holds a request whose context has no deadline for as
-	// long as the connection takes to notice — found by the chaos suite. A
-	// cache is optional: past this, the caller treats it as a miss. Commands
-	// are not retried by the client (see clientOption): one attempt, then
-	// the error.
+	// OpTimeout bounds Cache methods, except readiness and subscriptions.
+	// Commands are not retried; callers may treat timeout as a cache miss.
 	OpTimeout time.Duration `env:"VALKEY_OP_TIMEOUT" envDefault:"500ms" yaml:"op_timeout"`
 	// CompareAndSet chooses how [Cache.Replace] is implemented. IFEQ needs
 	// Valkey 8.1; Lua works with Valkey 7.2 and needs EVAL in the user's ACL.
 	CompareAndSet CompareAndSetMode `env:"VALKEY_COMPARE_AND_SET" envDefault:"ifeq" yaml:"compare_and_set"`
 
-	// valkey-go does not hand out one connection per command. Ordinary
-	// commands (everything [Cache] itself sends, a subscription included) are
-	// pipelined over a fixed set of PipelineConns shared connections, opened
-	// at boot and kept: that number is the client's steady footprint on the
-	// server, whatever the request rate. It must be a power of two up to 256
-	// (the library indexes them by a bit mask). One connection carries
-	// thousands of concurrent commands; raise it for CPU-bound contention on
-	// the write path, not for "more load".
+	// PipelineConns is the fixed shared-connection count. It must be a power
+	// of two up to 256; increase it for write-path CPU contention.
 	PipelineConns int `env:"VALKEY_PIPELINE_CONNS" envDefault:"4" yaml:"pipeline_conns"`
-	// PoolSize bounds the dedicated connections, taken one per call by what
-	// cannot share a pipeline: a blocking command (BLPOP, XREAD BLOCK), a
-	// pipeline of 2000 commands or more, Dedicated / Dedicate — all reached
-	// through [Cache.Client]. At the bound a caller waits for a connection
-	// until its context ends, so size it to the number of concurrent blocking
-	// callers. The worst case on the server is PipelineConns + PoolSize. The
-	// library's own default is 1024 — in effect no bound, and enough to
-	// exhaust a server's maxclients from a few replicas — and its bound
-	// leaks under overload; this package enforces its own (see bounded.go).
-	// The streaming calls (DoStream, DoMultiStream) would take connections
-	// of a second library pool outside this bound, so the client refuses
-	// them (ErrStreamUnsupported).
+	// PoolSize bounds dedicated connections used by blocking calls, large
+	// pipelines, and Dedicated/Dedicate. Size it for concurrent blocking calls;
+	// the server maximum is PipelineConns + PoolSize. This package enforces the
+	// bound and rejects streaming calls, which would bypass it.
 	PoolSize int `env:"VALKEY_POOL_SIZE" envDefault:"32" yaml:"pool_size"`
 	// PoolMinIdle is how many idle dedicated connections survive
 	// PoolIdleTimeout; PoolIdleTimeout closes the rest (0: an opened
@@ -247,9 +214,7 @@ func (c Config) validate() error {
 // as read — it means "no Valkey" ([Config.Configured]).
 func LoadConfig(prefix string) (Config, error) { return LoadConfigFrom(prefix, nil) }
 
-// LoadConfigFrom is [LoadConfig] reading environ instead of the process
-// environment (nil means the process environment). Tests pass a map, so they
-// need no t.Setenv and can run in parallel.
+// LoadConfigFrom is [LoadConfig] with an explicit environment; nil uses the process environment.
 func LoadConfigFrom(prefix string, environ map[string]string) (Config, error) {
 	var cfg Config
 	if err := env.ParseWithOptions(&cfg, env.Options{Prefix: prefix, Environment: environ}); err != nil {
@@ -291,12 +256,8 @@ func (c Config) clientOption() (valkeygo.ClientOption, error) {
 
 	if !c.URL.IsZero() {
 		var err error
-		// The parser's message is withheld whole: net/url quotes the URL in
-		// it, and what fails to parse is, as a rule, a password with an
-		// unescaped character.
-		if opt, err = valkeygo.ParseURL(c.URL.Expose()); err != nil {
-			return valkeygo.ClientOption{}, fmt.Errorf("%w: url is not usable: want valkey[s]://[user:password@]host:port[/db] "+
-				"with the special characters of the password percent-encoded (the parser's message is withheld: it quotes the URL)", ErrConfig)
+		if opt, err = parseClientURL(c.URL.Expose()); err != nil {
+			return valkeygo.ClientOption{}, err
 		}
 
 		if len(opt.InitAddress) > 1 && opt.SelectDB != 0 {
@@ -367,18 +328,29 @@ func (c Config) clientOption() (valkeygo.ClientOption, error) {
 	opt.BlockingPipeline = blockingPipeline
 	opt.BlockingPoolMinSize = c.PoolMinIdle
 	opt.BlockingPoolCleanup = c.PoolIdleTimeout
-	// UPSTREAM-WORKAROUND(valkey-go ≤ 1.0.79): the library's own retry of
-	// read-only commands is off (docs/UPSTREAM-WORKAROUNDS.md). After a
-	// connection error it sends the same command object again on a new
-	// connection and, on success, recycles it — while the writer of the old
-	// connection may still be reading it (singleClient.Do: a data race, seen
-	// as garbage written to a dying socket at best).
-	// TestReadsUnderConnectionFaultsDoNotRace reproduces it when this line is
-	// removed. Nothing is lost that the callers rely on: a failed read is a
-	// miss for Aside and for tiercache, bounded by OpTimeout either way.
+	// UPSTREAM-WORKAROUND(valkey-go ≤ 1.0.79): disable read-only retries,
+	// which can recycle a command while its previous connection still reads it
+	// (docs/UPSTREAM-WORKAROUNDS.md). TestReadsUnderConnectionFaultsDoNotRace
+	// covers this. Callers already treat a failed read as a miss.
 	opt.DisableRetry = true
 	opt.ConnWriteTimeout = c.ConnWriteTimeout
 	opt.ConnLifetime = c.ConnLifetime
+
+	return opt, nil
+}
+
+func parseClientURL(rawURL string) (valkeygo.ClientOption, error) {
+	parsed, parseErr := url.Parse(rawURL)
+	if parseErr == nil && parsed.Query().Has("skip_verify") {
+		return valkeygo.ClientOption{}, fmt.Errorf("%w: url skip_verify is not supported: certificate verification cannot be disabled; use ca_file to trust a private CA", ErrConfig)
+	}
+
+	opt, err := valkeygo.ParseURL(rawURL)
+	if err != nil {
+		// Parser errors may quote the URL and expose its password.
+		return valkeygo.ClientOption{}, fmt.Errorf("%w: url is not usable: want valkey[s]://[user:password@]host:port[/db] "+
+			"with the special characters of the password percent-encoded (the parser's message is withheld: it quotes the URL)", ErrConfig)
+	}
 
 	return opt, nil
 }

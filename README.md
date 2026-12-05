@@ -1,18 +1,11 @@
 # golang-basics
 
-A small, idiomatic **Go monorepo** modelled on the Rust `wundernightmare-edge`
-workspace: a `go.work` workspace of service and library modules (one crate =
-one module), a `just`-driven build / test / lint / security / CI surface, one
-parametrised distroless Docker image recipe, a Go e2e suite and k6 load tests.
-A learning / template scaffold, wired the way a real Go monorepo would be.
-
-Two layers: **dependency-free** building blocks (`ping`, `heartbeat`, `httpx`,
-`resilient-http-client`, `grpcx`, `resilience`, `secret`) and a **data-services** vertical — `tasks` (Postgres +
-Valkey + Kafka through a transactional outbox, OpenTelemetry, RFC 9457
-errors) and `consumer` (retries, dead-letter topic) on the `pgx` / `valkey` /
-`kafka` / `otelx` libs. It lives in a **bare-repo worktree container** (see
-[Worktrees](#worktrees-multi-branch-dev)); [`CLAUDE.md`](CLAUDE.md) holds the
-easy-to-miss conventions, [`CONTRIBUTING.md`](CONTRIBUTING.md) the workflow.
+A Go monorepo template with service and library modules, a `just`-driven build
+and CI surface, one distroless image recipe, e2e tests, and k6 load tests.
+Dependency-free building blocks sit beside a data-services vertical using
+Postgres, Valkey, Kafka, and OpenTelemetry. It uses a bare-repo worktree layout
+(see [Worktrees](#worktrees-multi-branch-dev)); [`CLAUDE.md`](CLAUDE.md) holds
+conventions and [`CONTRIBUTING.md`](CONTRIBUTING.md) the workflow.
 
 ## Modules
 
@@ -30,7 +23,7 @@ the two L1 stores `libs/tiercache/{offheap,onheap}`
 | [`services/heartbeat`](services/heartbeat) | Worker | `:9081` admin | Ticker worker — a beat + `heartbeat_beats_total` every interval. |
 | [`services/tasks`](services/tasks) | HTTP service | `:8082` API, `:9082` admin | Tasks CRUD over **Postgres** (+ a **Valkey** read cache); `task.created` goes through a **transactional outbox** (row + event in one transaction, a relay publishes to Kafka; a rejected event steps aside and is dead after a few tries); Valkey and Kafka are on when their address is set — the service runs on Postgres alone; traced end to end, `problem+json` errors. |
 | [`services/consumer`](services/consumer) | Worker | `:9083` admin | Drains `tasks.events`: continues the producer's trace, idempotent by `event_id`, retries with backoff, dead-letters to `tasks.events.dlq` (group lag comes from the broker). |
-| [`services/ingest`](services/ingest) | HTTP service + worker | `:8084` API, `:9084` admin | `POST /events`: every batch goes to Kafka **and** an S3 archive and is acknowledged once either made it durable — it keeps accepting while one of the two works, holds no state on disk, and loses nothing it acknowledged when killed. `INGEST_MODE=compact` merges the archive's closed hours into large, deduplicated objects. |
+| [`services/ingest`](services/ingest) | HTTP service + worker | `:8084` API, `:9084` admin | `POST /events`: every batch goes to Kafka **and** an S3 archive and is acknowledged once either made it durable — unconfirmed events stay in memory; only diagnostic artifacts use an `emptyDir`. `INGEST_MODE=compact` merges closed hours into large, deduplicated objects. |
 | [`api`](api) | Contracts | — | TypeSpec source of the ping + tasks + ingest HTTP APIs and the Kafka events → OpenAPI 3 + JSON Schema (committed). Node lives only here. |
 | [`libs/contracts`](libs/contracts) | Library | — | Generated Go types of those contracts (`pingapi`, `tasksapi`, `ingestapi`, `events`). Never edited by hand. |
 | [`libs/httpx`](libs/httpx) | Library | — | **net/http** (Go 1.22 ServeMux, no framework) server scaffolding: request ids, tracing, sampled trace-correlated logs, RED metrics (`route` label), admin listener (health / metrics / version / config / runtime log level / pprof, token-guarded), graceful shutdown, env + YAML config, RFC 9457 `Problem`. |
@@ -237,9 +230,7 @@ worktree. Every compose file publishes on `127.0.0.1` only.
 
 ## Kafka: two clients, one API
 
-`libs/kafka` is the API and the policy (commit after handling, retries,
-`Permanent`, dead-letter topic, drain, trace propagation, metric names,
-error kinds); the client library is a build-time choice:
+`libs/kafka` owns the API and delivery policy; the client library is a build-time choice:
 
 | `KAFKA_PROVIDER` | Client | Build |
 | --- | --- | --- |
@@ -265,11 +256,9 @@ the config file — a ConfigMap). Both providers pass the same conformance
 suite and connect to the SASL_SSL + private CA example
 ([`examples/kafka-sasl-ssl`](examples/kafka-sasl-ssl)).
 
-**[libs/kafka/README.md](libs/kafka/README.md)** is the reference: when to
-pick which client, every key → librdkafka property → franz-go option →
-default and why it is safe, worst-case memory per client, compression,
-delivery guarantees, rebalancing, commit semantics and the DLQ, TLS / SASL /
-mTLS, topics as broker policy, the error taxonomy and the metrics.
+**[libs/kafka/README.md](libs/kafka/README.md)** is the reference for provider
+selection, configuration, memory, delivery, rebalancing, security, errors, and
+metrics.
 
 ## Observability
 
@@ -281,17 +270,11 @@ mTLS, topics as broker policy, the error taxonomy and the metrics.
 | Profiles | `/debug/pprof/` on the admin port | for a runtime agent or `go tool pprof` |
 | Identity / debugging | admin port | `/version` (version, revision, build time), `PUT /admin/log-level?level=debug&ttl=30m`, `GET /admin/config` (redacted), `X-Debug-Token` per request — see [`libs/httpx`](libs/httpx#runtime-debugging) |
 
-`docker/observability.yml` is an optional local receiving end shaped like
-production: an OpenTelemetry Collector (OTLP/HTTP `:4318`, traces → Jaeger
-after **tail sampling**; no metrics / logs pipeline), Jaeger, VictoriaMetrics scraping the admin ports
-and the dependency exporters, **vmalert** with starter rules
-([`docker/observability/rules.yml`](docker/observability/rules.yml): 5xx
-ratio, p99 latency, unhandled errors, target / readiness down, consumer
-lag from the broker, dead-lettering, a stuck or dead outbox, pool
-saturation), Loki fed by Vector from container stdout, and Grafana with
-the datasources cross-linked (span ⇄ log lines) and two dashboards built
-only from the metrics contract ([`docs/METRICS.md`](docs/METRICS.md#dashboards)):
-the service overview (RED first) and a Go runtime reference.
+`docker/observability.yml` optionally runs the collector, Jaeger,
+VictoriaMetrics with vmalert, Vector with Loki, and linked Grafana dashboards.
+See [`docs/METRICS.md`](docs/METRICS.md#dashboards) for the metric contract and
+[`docker/observability/rules.yml`](docker/observability/rules.yml) for starter
+alerts.
 
 ```sh
 just obs-up          # needs infra-up; Grafana http://localhost:3000 (admin/admin), Jaeger :16686, vmalert :8880
@@ -303,34 +286,20 @@ TASKS_OTEL_ENABLED=true TASKS_OTEL_EXPORTER_OTLP_ENDPOINT=localhost:4318 \
 Tracing is opt-in (`*_OTEL_ENABLED`); unset, `otelx` installs only the W3C
 propagators and a no-op provider.
 
-**Sampling is the collector's job.** The shipped collector configuration
-([`docker/observability/otel-collector.yml`](docker/observability/otel-collector.yml))
-decides per finished trace: it keeps every trace with an error, every trace
-slower than 500 ms, every trace carrying the span attribute `debug.subject`
-(set it for a tenant or a user under investigation), and 1% of the rest
-(`OTEL_TAIL_*` in `.env.example`). The local stack (`just obs-up`) overrides
-that share to 100 %, so the request you just made is in Jaeger; set
-`OTEL_TAIL_SAMPLING_PERCENTAGE=1` to see what production keeps. Two rules come with it, both explained in
-[`libs/otelx`](libs/otelx#sampling-head-in-the-service-tail-in-the-collector):
-services head-sample at 1.0 (`*_OTEL_TRACES_SAMPLER_RATIO`, the default),
-because the collector cannot keep what it was never sent; and one collector
-must see all spans of a trace. Where the ratio has to be lower, the
-retroactive buffer of `libs/otelx` (on by default, 16 MiB) still exports the
-trace of a request that logged a warning or an error, and a request with the
-debug token is traced through every service whatever the ratio. [`libs/otelx/integration`](libs/otelx/integration)
-runs that file in a real collector and asserts each policy.
+**Sampling is the collector's job.** The shipped configuration retains errors,
+slow traces, and `debug.subject` traces, plus 1% of the rest; the local stack
+keeps 100%. Services head-sample at 1.0 because the collector cannot retain
+what it never receives, and each collector needs the whole trace. The
+retroactive buffer exports traces on warn or error logs. `debug.subject` and the
+debug token support targeted investigation. [`libs/otelx/integration`](libs/otelx/integration)
+verifies these policies.
 
 ## Tests
 
-Tests are plain `go test`: `func TestX(t *testing.T)`, testify, `t.Run`
-sub-tests, table tests, `t.Parallel()` where nothing swaps a global. The unit
-and integration layers use no test framework and no report plugin — their part
-of the Allure report is built from the JUnit XML that `gotestsum` writes. The
-e2e suite is the one exception: it reports natively through
-[testo](https://github.com/ozontech/testo) and its Allure plugin, because a
-scenario over several real processes needs steps and each process's output as
-an attachment ([e2e/README.md](e2e/README.md#report)). Every layer feeds one merged coverage
-number, and every behaviour is checked at exactly one layer.
+Tests use plain `go test` and testify. Unit and integration results become
+JUnit through gotestsum; e2e uses native Allure steps and per-process
+attachments ([e2e/README.md](e2e/README.md#report)). Every behaviour is checked
+at exactly one layer.
 
 ### Layers and what each one owns
 
@@ -377,43 +346,20 @@ just allure-report            # one HTML report: every layer's JUnit XML + the e
 
 ### Allure (JUnit, and native for e2e)
 
-The e2e suite writes Allure's own result files (testo + testo-allure: steps,
-timings, attachments) into `.reports/allure-native/<run>`;
-`scripts/allure-collect.sh` puts them together with the JUnit files below and
-leaves out the e2e JUnit file they replace, so nothing is counted twice.
-
-Every other layer runs under [gotestsum](https://github.com/gotestyourself/gotestsum)
-with `--junitfile <results-dir>/<layer>-<module>.xml`; Allure 2 reads JUnit XML
-natively, so `allure generate <results-dir>` needs no Go-side plugin. A test's
-identity in the report is its package and name (`TestTasksPipeline/created_task_reaches_the_consumer`),
-so name tests for what they check. Before `allure generate`,
-`scripts/allure-meta.sh` drops [`allure/categories.json`](allure/categories.json)
-(failure buckets matched on the JUnit failure text — build/setup failure,
-infrastructure, product defect, quarantined flake, skipped; first match wins)
-and an `executor.json` naming the run next to the XML. CI publishes the raw
-results and a single-file HTML report; locally `just allure-report`. See
+The e2e suite writes native Allure results into `.reports/allure-native/<run>`;
+`scripts/allure-collect.sh` merges them with the other layers' JUnit files and
+removes the replaced e2e JUnit to avoid duplicates. Other layers use gotestsum.
+`scripts/allure-meta.sh` adds failure categories and executor metadata. CI
+publishes one HTML report; locally run `just allure-report`. See
 [`allure/README.md`](allure/README.md).
 
 ### Coverage: one number, three layers
 
-`scripts/cover.sh` collects each layer in Go's binary coverage format
-(`-test.gocoverdir` for tests, `GOCOVERDIR` for the cover-instrumented
-binaries the e2e harness spawns — `E2E_COVER_DIR`; every workspace package
-instrumented via `-coverpkg`) and `go tool covdata merge` unions them —
-counters summed per block, nothing counted twice. `just cov-check` gates the
-merged profile with [`.testcoverage.yml`](.testcoverage.yml): a total floor
-(70 %), a per-package floor (50 %), a per-file floor (30 %) and higher
-overrides for pure-logic packages (`libs/httpx` 85 %,
-`libs/resilient-http-client`, `libs/grpcx` and `libs/resilience` 80 %, `libs/secret` 95 %); the test harness modules, the nested integration modules, `e2e/` and the
-generated `libs/contracts` are excluded.
-
-The merge is **strict in CI**: with `CI` set, a layer whose `.cover/<layer>`
-directory is missing or empty fails the merge instead of silently lowering the
-number. Locally it is lenient and prints a loud warning. `just cov-all` is the
-safe local entry point: it wipes `.cover/`, collects all three layers, then
-gates. Every layer uses `-covermode=atomic` (covdata cannot merge mixed modes,
-and `-race` implies atomic), and the merge fails on any covdata error rather
-than gate a partial profile.
+`scripts/cover.sh` merges unit, integration, and e2e coverage in Go's binary
+format with `go tool covdata`. `just cov-check` enforces total, package, and
+file thresholds from `.testcoverage.yml`; pure-logic packages also have a
+unit-only floor. CI requires all layers, while local runs warn about missing
+ones. Use `just cov-all` for a complete clean run.
 
 What the number does not include: test code that lives in non-`_test` files
 (`libs/testx`, `libs/kafka/kafkatest`, `libs/tiercache/storetest`, each service's `internal/testsupport`)
@@ -510,20 +456,10 @@ numbers are kept and the comparison is printed on the run page. Informational
 
 ### Schemathesis
 
-[Schemathesis](https://schemathesis.io) reads a service's OpenAPI document and
-drives the *real binary* with requests derived from the schema — boundary
-values, invalid bodies, unknown methods, stateful create → get chains —
-checking that nothing answers 5xx and every response is in the contract.
-
-```sh
-just schemathesis ping          # dependency-free
-just infra-up && just schemathesis tasks
-```
-
-It runs from its pinned image (`SCHEMATHESIS_VERSION` in `mise.toml`,
-`DOCKER_HUB` for a closed network) and is a job in both pipelines. With it in
-place, hand-written "bad input → 4xx" tests are not written — the schema and
-the generator own that class of case.
+[Schemathesis](https://schemathesis.io) generates requests from each service's
+OpenAPI schema and checks real binaries for 5xx and contract violations. Run
+`just schemathesis ping` or start dependencies and run it for other services.
+The schema generator owns generic invalid-input cases.
 
 ### Test hygiene, linted
 
@@ -565,23 +501,16 @@ the run fails below them; the file says why the rest of the module is left
 out and which survivors are known equivalents.
 CI runs it nightly and on demand (`mutation` job), never per PR.
 
-Always through [`scripts/mutate.sh`](scripts/mutate.sh) (the recipe and both
-pipelines do), never a bare `gremlins unleash`: gremlins tests each mutant in
-a copy of the module directory under `$TMPDIR`, where `go.work` and the
-`replace … => ../x` lines of `go.mod` do not resolve. The copy then fails to
-build, and gremlins counts a failed build as a **killed** mutant — 100 %
-efficacy in two seconds, a gate that cannot fail. The script runs with a
-`go.mod` whose replaces are absolute, refuses to start unless the suite
-passes in such a copy, and keeps the run off the `go test` cache (the
-per-mutant timeout comes from the first, uncached run).
+Always use [`scripts/mutate.sh`](scripts/mutate.sh), never bare `gremlins
+unleash`: copies created by gremlins cannot resolve the workspace or relative
+`replace` paths, so build failures would be miscounted as kills. The script
+uses absolute replacements, verifies the copy first, and disables test caching.
 
 ## Closed networks (proxies, mirrors, no direct internet)
 
-The repo is the template for projects on a self-hosted GitLab behind a
-proxy, so **every upstream is a variable with the public default**. Set the
-same names in `.env` (`cp .env.example .env`; loaded by `just` and mise), as
-GitLab CI/CD variables, or as GitHub `vars.*`. [`.env.example`](.env.example)
-documents each one.
+For closed networks, every upstream is a variable with a public default. Copy
+`.env.example` to `.env` locally or set the same names as CI variables. The file
+documents each option.
 
 | Upstream | Variable(s) |
 | --- | --- |

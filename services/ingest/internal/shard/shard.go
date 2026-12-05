@@ -1,7 +1,4 @@
-// Package shard is the on-disk format of the event archive: the objects the
-// ingest path writes to S3 and the larger ones compaction rewrites them into.
-//
-// An object is one zstd stream (see codec.go) over:
+// Package shard defines the versioned, zstd-compressed archive format:
 //
 //	header   "EVSH" | version u8 | 3 reserved bytes (zero)
 //	record*  payload length u32 | CRC-32C of the payload u32 | payload

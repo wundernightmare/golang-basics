@@ -1,49 +1,19 @@
-# gremlins — mutation testing of the decisions httpx makes per request and
-# per config: validation and defaults, the request budget, what the span and
-# the access log say, problems, redaction, log sampling, rate limiting,
-# health staleness.
+# Mutation tests for HTTP request and configuration logic. Run just mutate
+# libs/httpx, which uses scripts/mutate.sh and unit tests (-short).
+# Raise thresholds as results improve; do not lower them without justification.
+# Excluded files contain process wiring and I/O better covered by integration
+# tests. Gremlins may report case expressions and constants as NOT COVERED.
 #
-#   just mutate libs/httpx
-#
-# Run it through scripts/mutate.sh (`just mutate` and CI do), never bare: see
-# the script for why a bare `gremlins unleash` reports every mutant killed.
-# The oracle is the unit layer (`-short`): a mutant only a container-backed
-# test would kill is logic the unit tests do not pin down.
-#
-# Thresholds fail the run (exit 11) when the suite lets too many mutants live.
-# Efficacy = killed / (killed + lived); mutant coverage = mutants any test
-# reaches. Ratchet them up when the numbers improve, never down without a
-# reason in the commit message.
-#
-# Excluded on purpose — process wiring, timers and I/O, where a mutant mostly
-# hangs the suite (TIMED OUT) or changes nothing a unit test can see:
-# the server lifecycle (httpx.go), the memory limiter and cgroup reader
-# (runtime.go), diagnostics dumps and the flight recorder, build info,
-# metric registration, pprof routes.
-#
-# Reading a run:
-#   - NOT COVERED here is a gremlins limitation, not untested code: Go's
-#     cover profile has no block for a `case` expression or a const.
-#   - Known survivors, all equivalent or cosmetic — anything else is a gap:
-#       config.go      `< 0` on a field withDefaults already replaced when
-#                      zero (zero never reaches the check, so `<= 0` rejects
-#                      the same configs)
-#       logformat.go   the sensitivity cache and its cap (speed only);
-#                      built-in keys and struct/map detection, which end in
-#                      the same output for every value the tests can build
-#       logging.go     len(attrs) > 0              (adding no attributes is a no-op)
-#       loglevel.go    gen++                       (compared for equality only)
-#       middleware.go  configured < asked          (equal: the same budget either way)
-#                      routeOf: the method strip   (the host strip removes it as well)
-#                      routeOf: `i > 0` on the host strip (a pattern that
-#                      starts with "/" has no host: cutting at 0 cuts nothing)
-#       problem.go     map capacity hints; RecordError(nil) is a no-op
-#       redact.go      redactURLAt: `at >= 0` on the '@' of the authority
-#                      (at 0 there is no user and so no password) and of the
-#                      tail (the tail starts with '/', '?' or '#', never '@')
-#       sampling.go    n <= initial                (n == initial also passes the modulo)
-#                      level+128 in slot()         (which slot, not whether it is sampled)
-#       subjects.go    `<` in sort                 (subjects are unique)
+# Accepted survivors are equivalent or cosmetic:
+#   config.go: bounds already replaced by defaults.
+#   logformat.go: cache behavior and equivalent type detection.
+#   logging.go: empty attribute additions.
+#   loglevel.go: generation values compared only for equality.
+#   middleware.go: equal request budgets and redundant route stripping.
+#   problem.go: capacity hints and RecordError(nil).
+#   redact.go: URL positions that cannot contain passwords.
+#   sampling.go: equivalent boundary and hash slot choice.
+#   subjects.go: sort comparison on unique subjects.
 unleash:
   workers: 4
   timeout-coefficient: 8

@@ -29,12 +29,9 @@ const (
 	dashboardsDir = "../docker/observability/dashboards"
 )
 
-// brokerMetrics are the names the alerts and dashboard read from something
-// other than the services — the broker or an exporter — with where they come
-// from. The services' /metrics cannot have them by design (docs/METRICS.md:
-// what the broker measures better is not collected in the app), so the guard
-// skips exactly these and fails on any other name nobody exports. An entry
-// nothing references any more fails too, so the list cannot rot.
+// brokerMetrics maps dashboard and alert names owned by brokers or exporters
+// to their source. Services intentionally do not export them. Unused entries
+// fail the test to prevent stale exceptions.
 var brokerMetrics = map[string]string{
 	"redpanda_kafka_consumer_group_lag_sum": "Redpanda /public_metrics (enable_consumer_group_metrics, docker/deps.yml)",
 }

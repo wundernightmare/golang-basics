@@ -1,45 +1,14 @@
-# Local observability stack — the receiving end for what the services emit,
-# shaped like the platform they will meet in production (a collector in front
-# of the trace backend, a stdout log shipper, a scraper on the admin ports) so
-# the correlation story can be verified locally. Optional: nothing in the app
-# path depends on it.
+# Optional local observability stack:
+#   traces: services → OTLP/HTTP :4318 → collector → Jaeger :16686
+#   logs: stdout → Vector → Loki :3100
+#   metrics: VictoriaMetrics :9095, alerts :8880, Grafana :3000 (admin/admin)
+# Collector tail sampling keeps errors, slow and debug.subject traces plus a
+# configurable sample of the rest. Ports bind to loopback only.
 #
-# Topology
-#
-#   services ─(OTLP/HTTP :4318)─▶ otel-collector ─(OTLP)─▶ Jaeger        http://localhost:16686
-#                                 └ tail sampling: errors, slow, debug.subject, a share of the rest
-#                                   (100 % in this local stack; the file's own default is 1 % —
-#                                    OTEL_TAIL_SAMPLING_PERCENTAGE=1 just obs-up shows what production keeps)
-#   services ─(stdout JSON)─────▶ vector (docker socket) ─▶ Loki         http://localhost:3100
-#   services :908x/metrics ◀─(scrape)─ VictoriaMetrics                    http://localhost:9095
-#   postgres-exporter / valkey-exporter / redpanda /public_metrics ◀─(scrape)─┘
-#   vmalert: evaluates observability/rules.yml against VictoriaMetrics     http://localhost:8880
-#   Grafana: VictoriaMetrics + Jaeger + Loki datasources, trace ⇄ logs links, overview + runtime dashboards
-#                                                                         http://localhost:3000  (admin / admin)
-#
-# Every published port binds 127.0.0.1 only (Grafana's admin/admin, pprof
-# links and unauthenticated OTLP must not face the LAN).
-#
-# Every image is small enough to run next to the deps stack on a laptop: the
-# collector (core pipeline, ~60 MB RSS), Jaeger all-in-one (in-memory),
-# VictoriaMetrics single-node, Loki single-binary on local disk, Vector as the
-# log shipper, two ~10 MB exporters. Grafana is the heaviest piece.
-#
-# Scrape targets cover both ways of running the services: `just up` puts them on
-# the host (host.docker.internal) and `just stack-up` puts them in containers on
-# the deps network (container name). Whichever set is not running shows as down.
-#
-# Usage:
-#   just infra-up          # deps.yml first — this stack joins its network
-#   just obs-up
-#   just obs-down
-#
-# Point a service at it (tracing is opt-in; see docker/stack.otel.yml for the
-# containerised path):
-#   TASKS_OTEL_ENABLED=true TASKS_OTEL_EXPORTER_OTLP_ENDPOINT=localhost:4318 \
-#     TASKS_OTEL_EXPORTER_OTLP_INSECURE=true just mod services/tasks run
-#
-# Image hosts come from DOCKER_HUB (see .env.example) for closed networks.
+# Start with just infra-up && just obs-up; stop with just obs-down. Scrape config
+# supports both host and container services. Enable host tracing with
+# TASKS_OTEL_ENABLED=true TASKS_OTEL_EXPORTER_OTLP_ENDPOINT=localhost:4318
+# TASKS_OTEL_EXPORTER_OTLP_INSECURE=true. DOCKER_HUB overrides image hosts.
 
 name: golang-basics-obs
 

@@ -25,19 +25,10 @@ import (
 //	DELETE /admin/debug-subjects/{subject}  stop now
 //	GET    /debug/pprof/…     Go runtime profiles (cpu, heap, goroutine, block, mutex, trace)
 //
-// The probes, /metrics and /version are open: they carry nothing an attacker
-// could use and the platform (kubelet, the scraper) calls them without
-// credentials. Everything under /admin/ and /debug/ — the effective config,
-// the log-level switch, pprof (whose cmdline and profile endpoints can leak
-// and can cost CPU) — requires `Authorization: Bearer <Config.AdminToken>`.
-// An empty token leaves them open, which [Config.Validate] only allows on a
-// loopback address or with ADMIN_INSECURE=true, and Run says so in its
-// "admin server listening" line.
-//
-// None of the API middleware (access log, request metrics, tracing) applies
-// here, so probes and scrapes never show up as traffic and a runtime agent
-// can poll pprof for free. Keep this listener off the ingress; it is the one
-// that exposes internals.
+// Probes, metrics, and version are unauthenticated. Admin and debug routes
+// require Config.AdminToken; an empty token is valid only for loopback or with
+// ADMIN_INSECURE. API middleware does not apply. Do not expose this listener
+// through ingress.
 func newAdminMux(s *Server) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.Health.LiveHandler())
@@ -174,12 +165,8 @@ func (s *Server) deleteLogLevel(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, resp)
 }
 
-// requireBearer guards an admin handler with `Authorization: Bearer <token>`.
-// The token is compared in constant time over digests (see tokenDigest); the
-// scheme name is matched case-insensitively as RFC 9110 says. An empty token
-// disables the guard. Rejections are logged at warn: on the admin listener
-// they are either an operator with a stale token or something that should
-// not be there at all.
+// requireBearer enforces a case-insensitive Bearer scheme and constant-time
+// token comparison. Empty tokens disable it; rejections are logged at warn.
 func requireBearer(token string, log *slog.Logger) func(http.Handler) http.Handler {
 	if token == "" {
 		return func(next http.Handler) http.Handler { return next }

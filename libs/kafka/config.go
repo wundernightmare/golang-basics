@@ -17,17 +17,11 @@ import (
 	"github.com/wundernightmare/golang-basics/libs/secret"
 )
 
-// Config is the Kafka client configuration, populated from the environment
-// (and optionally YAML, via httpx.LoadYAML) with a per-service prefix (e.g.
-// "TASKS_" for a producer, "CONSUMER_" for a consumer). The same struct
-// serves both shapes and both providers: a [Producer] ignores the group and
-// consumer fields; Topic is the default produce target and Topics the
-// subscribe set.
+// Config is Kafka client configuration loaded from the environment or YAML
+// with a service prefix such as "TASKS_". Producers ignore consumer fields;
+// Topic is the produce target and Topics the subscription set.
 //
-// Every key is mapped explicitly onto the linked provider's client — a
-// librdkafka property (libs/kafka-rdkafka) or a franz-go option
-// (libs/kafka-franz); README.md has the full key → property → option table
-// and why each default is safe.
+// README.md maps every key to its librdkafka property or franz-go option.
 //
 // Keys (with the "TASKS_" prefix as an example):
 //
@@ -42,8 +36,7 @@ import (
 //	TASKS_KAFKA_ALLOW_AUTO_TOPIC_CREATION ask the broker to create a missing topic    (default false)
 //	TASKS_KAFKA_STATISTICS_INTERVAL_MS    client metrics refresh period, negative = off (default 15000)
 //
-// Security (librdkafka's model, which franz-go is mapped onto: the protocol
-// picks TLS and/or SASL):
+// Security (the protocol selects TLS and SASL):
 //
 //	TASKS_KAFKA_SECURITY_PROTOCOL         plaintext|ssl|sasl_plaintext|sasl_ssl       (default plaintext)
 //	TASKS_KAFKA_SASL_MECHANISM            PLAIN|SCRAM-SHA-256|SCRAM-SHA-512           (sasl_* only)
@@ -56,12 +49,9 @@ import (
 //	TASKS_KAFKA_SSL_KEY_LOCATION          client key (PEM), mTLS
 //	TASKS_KAFKA_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM https (verify the broker host name) | none (default https)
 //
-// Memory: every buffer a client keeps is bounded by a named key, always
-// written by the provider — never left to the client's defaults, which are
-// sized for throughput, not for a pod with a memory limit (README "Memory
-// and buffers" has each client's numbers). The byte sizes the Kafka protocol
-// carries as int32 — a record batch, a fetch, a partition's share of it —
-// may not exceed 2147483647.
+// Memory limits are always set explicitly; provider defaults are unsuitable
+// for memory-limited pods. Protocol int32 sizes may not exceed 2147483647.
+// README "Memory and buffers" lists each client's buffers.
 //
 //	TASKS_KAFKA_PRODUCER_QUEUE_MAX_KBYTES    unsent records, KiB                  (default 65536 = 64 MiB)
 //	TASKS_KAFKA_PRODUCER_QUEUE_MAX_MESSAGES  unsent records, count                (default 100000)
@@ -70,8 +60,7 @@ import (
 //	TASKS_KAFKA_CONSUMER_FETCH_MAX_BYTES     one fetch response                   (default 4194304)
 //	TASKS_KAFKA_CONSUMER_PARTITION_FETCH_MAX_BYTES one partition in a fetch       (default 1048576)
 //
-// Producer (acks=all and idempotence are fixed: a retried send never
-// duplicates or reorders a record within a partition):
+// Producer (acks=all and idempotence prevent duplicates and reordering):
 //
 //	TASKS_KAFKA_PRODUCER_COMPRESSION_TYPE  none|gzip|snappy|lz4|zstd             (default lz4)
 //	TASKS_KAFKA_PRODUCER_LINGER_MS         batching window, 0 = none             (default 5)
@@ -93,26 +82,19 @@ import (
 //	                                       a fixed name the pattern does not match, or none
 //	TASKS_KAFKA_CONSUMER_DRAIN_TIMEOUT     budget to finish the in-flight batch on shutdown (default "10s")
 //
-// Any other librdkafka property (librdkafka provider only — franz-go has no
-// string-keyed configuration, so the franz provider rejects them), applied
-// last:
+// Additional librdkafka properties, applied last (rejected by franz-go):
 //
 //	TASKS_KAFKA_EXTRA_PROPERTIES           every client       env: JSON object, YAML: a map
 //	TASKS_KAFKA_PRODUCER_EXTRA_PROPERTIES  producers only     e.g. {"batch.size": 262144}
 //	TASKS_KAFKA_CONSUMER_EXTRA_PROPERTIES  consumers only     e.g. {"fetch.wait.max.ms": 100}
 //
-// A property that has a named key above, or that the library manages
-// (acks, enable.idempotence, enable.auto.commit, go.*), is rejected there:
-// one source of truth per setting. Secret-looking properties (sasl.password,
-// ssl.key.password, …) are redacted in /admin/config like any other secret.
+// Named and library-managed properties are rejected in these maps. Secret
+// values are redacted in /admin/config.
 //
-// Zero means "unset" (the defaults fill it), which is why the DLQ is
-// disabled with the word "none" rather than an empty string and "no
-// statistics" is a negative number. Two keys are the exception, because
-// their zero is a setting: KAFKA_PRODUCER_LINGER_MS=0 sends without a
-// batching window and KAFKA_CONSUMER_MAX_RETRIES=0 does not retry. Their
-// defaults (5 and 5) apply where the key is absent from the environment and
-// the YAML; a Config built in code has 0 in both unless it sets them.
+// Zero means "unset", except for LingerMs and MaxRetries, where zero disables
+// batching and retries. Their defaults apply only when loaded from environment
+// or YAML; a hand-built Config retains zero. Disable the DLQ with "none" and
+// statistics with a negative interval.
 type Config struct {
 	Brokers                []string      `env:"KAFKA_BROKERS" envSeparator:"," yaml:"brokers"`
 	Topic                  string        `env:"KAFKA_TOPIC" envDefault:"tasks.events" yaml:"topic"`
@@ -260,9 +242,7 @@ var ErrConfig = errors.New("kafka: invalid config")
 // Topic. An error wraps [ErrConfig].
 func LoadConfig(prefix string) (Config, error) { return LoadConfigFrom(prefix, nil) }
 
-// LoadConfigFrom is [LoadConfig] reading environ instead of the process
-// environment (nil means the process environment). Tests pass a map, so they
-// need no t.Setenv and can run in parallel.
+// LoadConfigFrom is [LoadConfig] with an explicit environment; nil uses the process environment.
 func LoadConfigFrom(prefix string, environ map[string]string) (Config, error) {
 	var cfg Config
 	if err := env.ParseWithOptions(&cfg, env.Options{Prefix: prefix, Environment: environ}); err != nil {
@@ -331,15 +311,10 @@ func setDuration(d *time.Duration, def time.Duration) {
 	}
 }
 
-// Validate applies the defaults and rejects a config the clients could not
-// run with: no brokers (there is no default address — a service where Kafka
-// is optional checks KAFKA_BROKERS before calling this), an unknown protocol,
-// mechanism, codec or strategy, SASL or TLS keys the protocol does not use,
-// half a client key pair, inconsistent buffer bounds, a dead-letter topic the
-// consumer would read back — and whatever the linked provider refuses (see
-// [Driver.Validate]: a value outside its client's range, extra properties).
-// A binary that links no provider checks only the neutral part. The error
-// wraps [ErrConfig].
+// Validate defaults fields and rejects missing brokers, invalid protocols and
+// security settings, inconsistent buffers, DLQ loops, and provider-specific
+// errors. Without a provider it checks only neutral settings. Errors wrap
+// [ErrConfig].
 func (c *Config) Validate() error {
 	if err := c.validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrConfig, err)
@@ -604,13 +579,9 @@ func (c *Config) validateBuffers() []error {
 // rather than a name: librdkafka's rule, which the franz provider follows.
 func isPattern(topic string) bool { return strings.HasPrefix(topic, "^") }
 
-// validateDeadLetter rejects a dead-letter topic the consumer itself reads:
-// a parked record would come straight back, fail again and be parked again,
-// with nothing but a growing topic to show for it. A name is compared with
-// the subscribed names; under a ^regex subscription the name has to be fixed
-// — one made from the source topic ("{topic}.dlq") usually matches the
-// pattern its source did — and must not match the pattern. The match is
-// Go's: a pattern only librdkafka's dialect can express is not checked here.
+// validateDeadLetter rejects DLQ topics the consumer reads, preventing a
+// record's indefinite redelivery. Regex subscriptions require a fixed DLQ name
+// that does not match. Only Go regex syntax is checked.
 func (c *Config) validateDeadLetter() []error {
 	if c.deadLetterTopic("x") == "" {
 		return nil

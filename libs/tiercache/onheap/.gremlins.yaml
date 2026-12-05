@@ -1,18 +1,6 @@
-# gremlins — mutation testing of the on-heap (freecache) L1 store of libs/tiercache.
-#
-#   just mutate libs/tiercache/onheap
-#
-# Run it through scripts/mutate.sh (`just mutate` and CI do), never bare: see
-# the script for why a bare `gremlins unleash` reports every mutant killed.
-#
-# Thresholds fail the run (exit 11) when the suite lets too many mutants live.
-# Efficacy = killed / (killed + lived); mutant coverage = mutants any test
-# reaches. The module is a thin adapter with a handful of mutants, all of
-# them killed by tiercache/storetest and the entry-limit tests: a survivor is
-# a gap, so efficacy has no room.
-#
-# TIMED OUT is a kill: MaxEntry with its division turned into a
-# multiplication sends the conformance suite after an entry of gigabytes.
+# Run just mutate libs/tiercache/onheap through scripts/mutate.sh. Store
+# conformance and entry-limit tests must kill every mutant. A mutated MaxEntry
+# may request huge allocations; that timeout counts as a kill.
 #
 unleash:
   workers: 4

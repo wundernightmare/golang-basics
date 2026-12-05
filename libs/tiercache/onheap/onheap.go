@@ -1,17 +1,7 @@
-// Package onheap is the L1 of libs/tiercache on the Go heap
-// (github.com/coocood/freecache): for a service whose container is small —
-// a few MiB of cache, values of a few KiB.
-//
-//   - Capacity is exactly what is asked for, 512 KiB at least.
-//   - The memory is allocated in full at construction, as byte rings: the Go
-//     memory limit counts it, the collector does not scan it (no pointers),
-//     and it becomes resident as the rings are written.
-//   - An entry is at most 1/1024 of the capacity less 24 bytes, key and
-//     value together: 4 072 bytes at 4 MiB, 16 360 at 16 MiB, 488 at
-//     512 KiB — less than the longest key a cache accepts.
-//   - What does not fit pushes out, roughly, the least recently read.
-//   - An index is ordinary heap on top: 1 MiB at construction, then 16 bytes
-//     per entry.
+// Package onheap implements tiercache L1 with freecache. Capacity is exact and
+// at least 512 KiB, allocated on the Go heap. Entries are limited to 1/1024 of
+// capacity less 24 bytes and use approximate LRU eviction. The index adds 1 MiB
+// initially and 16 bytes per entry.
 package onheap
 
 import (
@@ -38,11 +28,8 @@ type store struct {
 	capacity int
 }
 
-// lend is key as a slice over the string's own memory: a read of any key
-// length then costs no allocation. The library copies a key into its ring
-// and neither keeps nor changes the slice — and nothing else may be handed
-// it: a string is immutable, and a write through the slice would be a write
-// into every copy of it.
+// lend exposes immutable string bytes without allocation. The library copies
+// them before retaining or modifying anything; callers must never write them.
 func lend(key string) []byte {
 	return unsafe.Slice(unsafe.StringData(key), len(key)) //nolint:gosec // G103: a read-only view of an immutable string, see above
 }

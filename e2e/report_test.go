@@ -19,16 +19,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The suite reports to Allure natively, through testo and its Allure plugin,
-// instead of through JUnit XML like the layers below it. JUnit carries a
-// name, a status and one blob of output per test; here a failure in a
-// scenario that drives two or three real processes needs more: which phase
-// failed (start, the request, the wait for the consumer, the shutdown), how
-// long each took, and each process's own output as a separate attachment.
-//
-// Everything else is still plain `go test`: the same binary, -run, -shuffle,
-// -race, testify. testo is confined to this module — the unit and
-// integration layers keep `func TestX(t *testing.T)` and the JUnit report.
+// Native Allure reporting preserves scenario phases, timings, and each child
+// process's output, unlike JUnit's single output blob. testo is confined to this
+// module; other layers use plain Go tests and JUnit.
 
 // T is what a scenario and its steps receive: testing.T's methods (it
 // satisfies testing.TB, so the harness helpers and testify take it as is)
@@ -43,17 +36,9 @@ type T struct {
 // error loop filling the report.
 const maxAttachment = 256 << 10
 
-// scenario runs body as one Allure test case of the given feature. Every
-// Test function of this package is exactly one call to it
-// (TestEveryTestIsAScenario): a test that bypassed it would run and gate the
-// build, but be missing from the report.
-//
-// Inside, testo.Run is a sub-test, as t.Run was: it may be parallel, and a
-// failure in it does not stop its siblings. In the report it is a step of
-// the scenario. So is allure.Step — and both are sub-tests to `go test`,
-// which means `-run` with a sub-test pattern skips the ones it does not
-// name. Nothing a later line depends on may live inside one: the harness
-// starts and waits for a service outside any step, and only marks it.
+// scenario runs body as one Allure case; TestEveryTestIsAScenario enforces this
+// wrapper. testo.Run and allure.Step are also Go subtests, so -run filtering may
+// skip them. Keep service startup and other dependencies outside steps.
 func scenario(t *testing.T, feature string, body func(t T)) {
 	t.Helper()
 

@@ -1,11 +1,6 @@
-// Package s3 is the shared object-storage client for golang-basics services:
-// the official AWS SDK for Go v2 with what a service would otherwise wrap
-// around it each time — environment/YAML-driven config, a deadline on every
-// call, a readiness check that plugs into libs/httpx, per-operation metrics
-// and tracing, bounded reads and streaming multipart uploads.
-//
-// It speaks to AWS S3 and to S3-compatible stores (S3_ENDPOINT); the test
-// suite and the local stack run RustFS.
+// Package s3 wraps AWS SDK for Go v2 with configuration, deadlines, health
+// checks, metrics, tracing, bounded reads, and multipart uploads. S3_ENDPOINT
+// supports compatible stores.
 //
 // A service typically does:
 //

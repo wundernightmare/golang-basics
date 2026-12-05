@@ -1,15 +1,6 @@
-// Command tasks is the "everything" HTTP service of this monorepo and its
-// worked example of a durable write path: a CRUD API over PostgreSQL
-// (libs/pgx, versioned migrations) with a Valkey cache-aside read path
-// (libs/valkey, delete-safe invalidation), task.created / task.updated /
-// task.deleted events delivered to Kafka through a transactional outbox
-// (libs/kafka), distributed tracing (libs/otelx) and RFC 9457 problem+json
-// errors — all on the shared libs/httpx server. services/consumer drains the
-// events it produces.
-//
-// Valkey and Kafka are optional, on when their address is set (see
-// internal/config): the service runs on Postgres alone, reads uncached and
-// events kept in the outbox.
+// Command tasks provides task CRUD with Postgres, optional Valkey caching, and
+// Kafka events through a transactional outbox. Without Kafka, events remain in
+// the outbox; without Valkey, reads use Postgres.
 package main
 
 import (

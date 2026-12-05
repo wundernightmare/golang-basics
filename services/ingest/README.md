@@ -1,10 +1,9 @@
 # ingest
 
-Accepts batches of events over HTTP and makes each batch durable in **at
-least one of two sinks before it answers**: Kafka (`libs/kafka`) and an S3
-archive (`libs/s3`). It keeps accepting while either works, holds no state on
-disk (no volume, not even an `emptyDir`), and can be killed at any moment
-without losing an event it acknowledged.
+Accepts batches over HTTP and acknowledges them after Kafka or the S3 archive
+makes the whole batch durable. Unconfirmed events remain in memory; only
+diagnostic artifacts use an `emptyDir`. A pod can be killed without losing an
+acknowledged event.
 
 One binary, two roles (`INGEST_MODE`):
 

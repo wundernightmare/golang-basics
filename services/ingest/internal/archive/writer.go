@@ -46,15 +46,10 @@ type WriterConfig struct {
 	Compression string
 }
 
-// Writer collects events into batches and stores each as one object. It is
-// group commit: many requests share one put, and each learns through its
-// [Ticket] whether the object holding its events was stored.
-//
-// A batch is flushed when it reaches BatchBytes or its deadline — Linger
-// after it was opened, pulled in to UrgentLinger from now as soon as a
-// request needs the answer. Each batch takes one admission from the breaker:
-// while the store is failing, new batches are refused immediately rather
-// than buffered for a put that will not succeed.
+// Writer group-commits requests into objects and reports outcomes through
+// [Ticket]. Batches flush at BatchBytes, Linger, or the shortened UrgentLinger
+// when a request needs acknowledgement. Each batch takes one breaker admission;
+// failing stores refuse new batches immediately.
 type Writer struct {
 	cfg      WriterConfig
 	store    Store
@@ -140,11 +135,9 @@ func NewWriter(cfg WriterConfig, store Store, layout Layout, writerID string, br
 	}, nil
 }
 
-// Add appends records to the open batch (opening one if needed) and returns
-// the request's ticket. urgent says the request already depends on the
-// archive for its answer. settled is called exactly once, after the batch's
-// outcome is known — when Add fails it is not called. The records' bytes are
-// copied: the caller may reuse them.
+// Add appends records to the open batch and returns their ticket. urgent marks
+// archive acknowledgement as required. settled runs exactly once on success or
+// later failure, but not when Add itself fails. Input bytes are copied.
 func (w *Writer) Add(records []shard.Record, urgent bool, settled func()) (*Ticket, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

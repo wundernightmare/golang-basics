@@ -17,12 +17,9 @@ type options struct {
 	lazy bool
 }
 
-// WithLazyConnect makes [NewProducer] skip the boot-time broker check: the
-// producer is returned whether or not a broker answers, and connects on the
-// first send. For a service that has another place to put its data and must
-// start — and restart, mid-outage — while the brokers are away; its sends fail
-// with [KindUnavailable] until they are back. Everything else keeps the
-// default: a broker address or credential that is wrong should stop the boot.
+// WithLazyConnect skips NewProducer's boot check and connects on first send.
+// Use only when another sink must keep the service running during an outage;
+// sends fail with [KindUnavailable] until brokers recover.
 func WithLazyConnect() Option {
 	return func(o *options) { o.lazy = true }
 }

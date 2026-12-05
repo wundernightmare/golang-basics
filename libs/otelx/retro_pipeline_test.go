@@ -261,8 +261,6 @@ func gather(t *testing.T, buffer *retro.Processor) map[string]float64 {
 	return out
 }
 
-// ── Debug traces ─────────────────────────────────────────────────────────
-
 const debugToken = "let-me-see"
 
 // service is an httpx server on a pipeline of its own.

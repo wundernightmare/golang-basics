@@ -47,7 +47,6 @@ func TestEndToEnd(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.status)
 	assert.Equal(t, "hit", resp.header.Get("X-Cache"))
 
-	// Update with the version just read.
 	resp = app.do(t, http.MethodPatch, "/tasks/"+task.Id, `{"done":true}`, "If-Match", `"1"`)
 	require.Equal(t, http.StatusOK, resp.status, string(resp.body))
 	assert.Equal(t, `"2"`, resp.header.Get("ETag"))
@@ -71,7 +70,6 @@ func TestEndToEnd(t *testing.T) {
 	require.Len(t, list.Tasks, 1)
 	assert.Equal(t, task.Id, list.Tasks[0].Id)
 
-	// Delete; then it is gone, from the cache too.
 	resp = app.do(t, http.MethodDelete, "/tasks/"+task.Id, "", "If-Match", `"2"`)
 	require.Equal(t, http.StatusNoContent, resp.status)
 	resp = app.do(t, http.MethodGet, "/tasks/"+task.Id, "")

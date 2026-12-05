@@ -1,10 +1,5 @@
-// Package testsupport gives the tasks tests an isolated, migrated database on
-// the package's shared Postgres container: a fresh schema per test, selected
-// through search_path, so tests never share the public tables (or each
-// other's outbox) and can run in parallel. Test-only — nothing in the service
-// imports it — and deliberately free of testify / testx / testcontainers (the
-// callers pass the container's DSN), so it stays within the depguard rule
-// that keeps those in _test.go files.
+// Package testsupport creates isolated, migrated Postgres schemas for parallel
+// tests. It is test-only and avoids dependencies restricted to _test.go files.
 package testsupport
 
 import (

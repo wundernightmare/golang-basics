@@ -17,14 +17,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// Server wires an [http.ServeMux] for the service's API together with the
-// cross-cutting concerns every service shares — request ids, tracing,
-// structured, sampled request logging with trace correlation, Prometheus
-// metrics, panic recovery, body limits, per-request deadlines, per-request
-// debug logging — and a second, admin listener for the operational surface
-// (probes, metrics, build identity, runtime switches, pprof). Services call
-// [Server.Mux] to register their own routes, then [Server.Run] to serve both
-// listeners with graceful shutdown.
+// Server combines an API mux with built-in middleware and a separate admin
+// listener. Register routes with [Server.Mux] and serve both with [Server.Run].
 type Server struct {
 	cfg        Config
 	log        *slog.Logger
@@ -137,26 +131,16 @@ func WithPropagator(p propagation.TextMapPropagator) Option {
 	return func(o *serverOptions) { o.prop = p }
 }
 
-// WithMiddleware installs middleware — an authenticator, a tenant resolver, a
-// rate limiter — *inside* the built-in tracing, access log, metrics and body
-// limit (what it reads of the body is capped at Config.MaxBodyBytes, like
-// what the handler reads) and outside the handler's panic recovery. A request it
-// rejects (401, 429) is therefore still traced, logged and counted like any
-// other, and what it adds to the context is visible to the handler; the
-// access-log line is written after it returns. A handler that panics has
-// become a 500 response by the time control is back in the middleware; a
-// panic of the middleware itself is recovered one level further out, with
-// the same 500, log line and http_unhandled_errors_total tick. First
-// middleware outermost.
+// WithMiddleware runs inside built-in tracing, logging, metrics, and body
+// limits, and outside handler panic recovery. Rejections remain observable;
+// handler panics become 500 before control returns here. Middleware panics are
+// recovered by the outer recovery. First middleware is outermost.
 func WithMiddleware(mw ...Middleware) Option {
 	return func(o *serverOptions) { o.outer = append(o.outer, mw...) }
 }
 
-// WithConfig sets what GET /admin/config shows — normally the service's own
-// config struct, which usually embeds [Config]. It is passed through
-// [Redact] on every request, so secrets never leave the process as long as
-// they are tagged `secret:"true"` or named like secrets. Without this option
-// the endpoint shows the [Config] the server was built with.
+// WithConfig sets the value redacted by GET /admin/config. Without it, the
+// server's Config is shown.
 func WithConfig(v any) Option {
 	return func(o *serverOptions) { o.config = v }
 }
@@ -290,34 +274,15 @@ func derefString(p *string) string {
 	return *p
 }
 
-// Run binds the listeners, evaluates the readiness checks once, opens the
-// readiness gate and serves until ctx is cancelled (typically by a
-// SIGINT/SIGTERM context from [SignalContext]) or a listener fails. An empty
-// Config.Addr skips the API listener (a pure worker); an empty AdminAddr
-// skips the admin one.
+// Run binds listeners, checks readiness once, and serves until ctx cancellation
+// or listener failure. Empty listener addresses disable them. A Server runs once.
 //
-// Shutdown, on cancellation:
-//
-//  1. readiness flips to 503 so load balancers stop sending new connections;
-//  2. Config.ShutdownDelay passes — the time it takes for that to propagate
-//     (endpoint controllers, ingress reloads) — while requests are still
-//     served;
-//  3. the API listener drains within Config.ShutdownTimeout; if requests are
-//     still running when the budget is spent, their contexts are cancelled
-//     and the connections closed, and Run waits up to unwindBudget for their
-//     handlers to return, so that main's deferred cleanup does not close a
-//     pool under a handler that is rolling back. A handler that ignores its
-//     context for longer than that outlives Run;
-//  4. the admin listener stops last, so probes answered throughout; its
-//     requests are not cancelled by the forced close of step 3.
-//
-// A listener that fails ends Run with its error at once, during step 2 as
-// well: there is nothing left to wait for.
-//
-// A clean shutdown returns nil. Binding happens before anything else, so a
-// port in use is returned from Run directly rather than reported from a
-// goroutine. A Server runs once: a second Run, after the first or next to
-// it, is an error — build a new Server.
+// Cancellation marks readiness failed, waits Config.ShutdownDelay, then drains
+// the API within Config.ShutdownTimeout. Remaining request contexts are
+// cancelled and connections closed; Run allows a final unwind budget, but
+// unresponsive handlers may outlive it. The admin listener stops last and is
+// unaffected by forced API closure. Listener failure interrupts the delay.
+// Clean shutdown returns nil.
 func (s *Server) Run(ctx context.Context) error {
 	if !s.ran.CompareAndSwap(false, true) {
 		return errors.New("httpx: Run was called more than once on one Server")

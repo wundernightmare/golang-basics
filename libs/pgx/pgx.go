@@ -14,13 +14,8 @@ import (
 	"github.com/jackc/puddle/v2"
 )
 
-// DB wraps a pgx connection pool together with a structured logger. Construct
-// one with [New] and share it across the whole service; the pool is safe for
-// concurrent use. Expose its readiness with [DB.ReadyCheck] and its metrics
-// with [DB.Collectors]. Every query runs under an OpenTelemetry span (client
-// span named after the statement) when the calling context carries a trace,
-// so a request's DB time shows up inside its HTTP span, and is timed into
-// db_query_duration_seconds{operation} (see [WithOperation]).
+// DB is a concurrent pgx pool with health checks, metrics, and query tracing.
+// Build it with [New] and label operations with [WithOperation].
 type DB struct {
 	pool      *pgxpool.Pool
 	log       *slog.Logger
@@ -34,17 +29,9 @@ type DB struct {
 // this package report it too.
 var ErrClosed = puddle.ErrClosedPool
 
-// New builds a connection pool from cfg, verifies it with a single ping (so a
-// misconfigured database fails fast at boot rather than on first query) and
-// returns a ready [DB]. The caller owns it and must call [DB.Close]. A cfg
-// that [Config.Validate] refuses is refused here with the same error.
-//
-// Every connection is opened with the session timeouts from cfg
-// (statement_timeout, lock_timeout, idle_in_transaction_session_timeout) as
-// run-time parameters; a value already in the DSN is overridden only when the
-// corresponding field is non-zero. New then reads them back: a timeout that
-// is configured and off on the server — a pooler accepted the parameter and
-// dropped it — is [ErrGuardRailOff], not a pool without guard rails.
+// New validates cfg, opens and pings a pool, and verifies configured session
+// timeouts took effect. A pooler that discards them causes [ErrGuardRailOff].
+// Nonzero fields override DSN settings. The caller must call [DB.Close].
 func New(ctx context.Context, cfg Config, log *slog.Logger, opts ...Option) (*DB, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -122,14 +109,8 @@ const readyCheckTimeout = 2 * time.Second
 // for is switched off on the connection the server handed out.
 var ErrGuardRailOff = errors.New("pgx: a configured session timeout is not in effect")
 
-// verifyGuardRails checks that the session timeouts of cfg reached the
-// server. They travel as startup parameters, and a connection pooler may be
-// told to accept and drop those (PgBouncer's ignore_startup_parameters): the
-// connection then works and the guard rails are silently gone. A timeout that
-// is configured and off is an error — the alternative is finding out during
-// the incident the timeout was for. One that is on with another value (set on
-// the role or the database, which is how to have it behind a pooler) is
-// logged and left alone.
+// verifyGuardRails rejects configured timeouts discarded by a pooler. Values
+// set differently on the role or database are logged and preserved.
 func verifyGuardRails(ctx context.Context, pool *pgxpool.Pool, cfg Config, log *slog.Logger) error {
 	for name, want := range cfg.runtimeParams() {
 		var got string
@@ -160,12 +141,8 @@ func verifyGuardRails(ctx context.Context, pool *pgxpool.Pool, cfg Config, log *
 // not apply to calls made on it, only the context they are given does.
 func (db *DB) Pool() *pgxpool.Pool { return db.pool }
 
-// ReadyCheck returns a readiness probe (a libs/httpx CheckFunc) that pings the
-// database under a fixed timeout of its own (readyCheckTimeout). Register it
-// on a server's [httpx.Health] so /readyz turns 503 once a refresh of the
-// checks finds the database unreachable. The ping needs a connection of the
-// pool: when it times out with every connection in use, the error says the
-// pool is exhausted instead of blaming the database.
+// ReadyCheck pings under readyCheckTimeout and distinguishes pool exhaustion
+// from an unreachable database.
 func (db *DB) ReadyCheck() func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		ctx, cancel := context.WithTimeout(ctx, readyCheckTimeout)

@@ -236,28 +236,13 @@ func (p *Proxy) Reset() {
 	}
 }
 
-// Pause freezes the shared Kafka container (dep is "kafka", the one target)
-// until the returned func or the test's cleanup runs. A frozen dependency does
-// not refuse connections, it stops answering: exactly what timeouts, readiness
-// deadlines and best-effort paths are there for. Kafka gets this instead of a
-// [Proxied] address because its advertised listeners would let a client
-// bypass a proxy.
+// Pause suspends the shared Kafka container until the returned function or test
+// cleanup runs, simulating an unresponsive rather than unreachable broker.
+// Proxying is insufficient because advertised listeners bypass it.
 //
-// The freeze is SIGSTOP / SIGCONT through `kill -<sig> -1` in the container,
-// which reaches every process but PID 1 (see signalAll). That freezes the
-// workload only where PID 1 is a wrapper: the testcontainers Kafka module
-// (v0.45.0) starts the broker's JVM from a shell. The other shared
-// dependencies run their server as PID 1 — the Postgres postmaster, RustFS,
-// and valkey-server (the Valkey module replaces the image's entrypoint with
-// it) — so the same signal would leave them answering, and Pause refuses
-// them rather than freeze nothing; cut those off with [Proxied].
-//
-// Where the runtime cannot exec in the container (rootless podman: the exec
-// exits 126), the freeze is the runtime's own pause — the cgroup freezer,
-// `docker pause` — and the effect on clients is the same. It is the fallback
-// and not the only path because it proved able to wedge a desktop Docker
-// daemon (OrbStack) on unpause. Not `docker kill -s STOP` either: it reaches
-// PID 1 only, the shell, and the JVM would keep running.
+// SIGSTOP targets processes below the container's PID 1 wrapper. Other
+// dependencies run their server as PID 1 and are rejected; use [Proxied] for
+// them. If exec is unavailable, Pause uses the runtime pause mechanism.
 func Pause(tb testing.TB, dep string) (unpause func()) {
 	tb.Helper()
 

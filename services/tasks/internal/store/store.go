@@ -67,13 +67,10 @@ func scanTask(row pgx.Row) (domain.Task, error) {
 	return t, err
 }
 
-// Create inserts a task titled title with the given id, and its task.created
-// event, in one transaction; created_at comes from the database clock. With
-// idem, a repeat of the same key returns the task the first request created
-// and replayed=true instead of creating another (the same key with a
-// different Hash is [domain.ErrIdempotencyKeyReused]). Two concurrent
-// requests with one key serialise on the key's unique index: the second
-// waits for the first to commit, then replays it.
+// Create inserts a task and its task.created event atomically. created_at comes
+// from the database. Reusing idem replays the original task; a different Hash
+// returns [domain.ErrIdempotencyKeyReused]. Concurrent calls serialize on the
+// key's unique index.
 func (s *Store) Create(ctx context.Context, id, title string, idem *domain.IdempotencyKey) (task domain.Task, replayed bool, err error) {
 	ctx = pgxlib.WithOperation(ctx, "tasks.create")
 

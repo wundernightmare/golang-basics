@@ -23,31 +23,13 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Post-mortem diagnostics: what is left of a process after it is gone.
+// Crash reports are spooled to DIAG_DUMP_DIR and shipped after restart. Memory
+// crossing DIAG_MEMORY_THRESHOLD triggers heap and goroutine profiles before a
+// possible OOM kill. Artifacts go to [DumpSink]; failures remain spooled for
+// retry. Without a sink or directory, diagnostics are disabled.
 //
-// On-demand profiles (/debug/pprof) need a live process and somebody
-// watching. The two ways a pod usually dies give neither:
-//
-//   - a crash — an unrecovered panic or a runtime fatal error. The runtime's
-//     report (every goroutine, see RUNTIME_TRACEBACK) is duplicated into a
-//     file in DIAG_DUMP_DIR as it is written; the next start of the container
-//     finds the file and ships it. An emptyDir outlives a container restart,
-//     so no sidecar is involved.
-//   - an OOM kill — SIGKILL from the kernel, no hook possible. So the evidence
-//     is taken before it: when the container's memory use crosses
-//     DIAG_MEMORY_THRESHOLD of its limit, a heap profile, a goroutine profile
-//     and a summary of where the memory is are captured and shipped at once.
-//
-// "Shipped" means handed to the [DumpSink] the service installed with
-// [Server.SetDumpSink] — libs/s3's client is one. Without a sink, or when the
-// sink fails, artifacts stay in DIAG_DUMP_DIR and are retried. With neither a
-// sink nor a directory nothing here runs.
-//
-// Profiles are statistics about allocation sites and stacks: no payloads. A
-// crash report shows argument words as numbers, not the data they point to.
-// A full heap dump (debug.WriteHeapDump) is deliberately not taken: it is the
-// size of the heap, stops the process while it is written, and contains every
-// secret and every customer event in memory.
+// Profiles and crash reports omit payload data. Full heap dumps are avoided
+// because they expose secrets and customer data and stop the process.
 
 // DumpSink is where diagnostics go. *s3.Client (libs/s3) satisfies it.
 type DumpSink interface {
@@ -193,8 +175,6 @@ func (d *diagnostics) run(ctx context.Context) {
 	}
 }
 
-// --- crash capture -------------------------------------------------------------
-
 // armCrashCapture points the runtime's crash output at a fresh file in the
 // dump directory. A directory that cannot be written disables the capture
 // and says so: the report still goes to stderr.
@@ -283,8 +263,6 @@ func (d *diagnostics) wrapCrash(path string, info fs.FileInfo) (artifact, error)
 		name: crashedAt.Format(dumpStamp) + "-crash.json",
 	}, nil
 }
-
-// --- memory pressure -----------------------------------------------------------
 
 // memoryReport says where the memory is when the container is nearly full:
 // the Go heap (then the heap profile explains it), goroutine stacks (the
@@ -385,8 +363,6 @@ func (d *diagnostics) memoryArtifacts(at time.Time, usage, limit int64) []artifa
 
 	return out
 }
-
-// --- delivery ------------------------------------------------------------------
 
 // key is where an artifact lives in the sink:
 //

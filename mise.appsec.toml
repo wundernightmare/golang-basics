@@ -1,11 +1,5 @@
-# mise profile "appsec" — layered on mise.toml when MISE_ENV includes appsec.
-#
-#   just setup-appsec                 # = MISE_ENV=appsec mise install
-#   just sec | just audit | just docker-scan SVC   (recipes set MISE_ENV)
-#
-# Versions mirror the Rust sibling repo's pinning so the two drift together.
-# CI reads them through scripts/mise-pins.sh and runs each scanner from its
-# own version-pinned image (or `go install` for the Go-built ones).
+# mise profile "appsec": pinned security scanners layered on mise.toml with
+# MISE_ENV=appsec. CI reads versions through scripts/mise-pins.sh.
 
 [tools]
 semgrep     = "1.180.0"

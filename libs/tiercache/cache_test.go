@@ -221,14 +221,7 @@ func TestUnreachableL2NeverFailsARead(t *testing.T) {
 			assert.Equal(t, "v1", rig.version(t, key))
 		}
 
-		assert.Equal(t, int64(20), src.loads.Load(), "what was loaded is served from L1")
-
-		// Stale-while-revalidate keeps working on the loader alone.
-		src.set(keys[0], 2)
-		time.Sleep(20 * time.Second)
-		assert.Equal(t, "v1", rig.version(t, keys[0]))
-		synctest.Wait()
-		assert.Equal(t, "v2", rig.version(t, keys[0]))
+		assert.Equal(t, int64(40), src.loads.Load(), "every load is served, but none becomes an unverified L1 entry")
 
 		require.Error(t, rig.cache.Invalidate(t.Context(), keys[1]), "the writer is told nobody else heard")
 		src.set(keys[1], 2)
@@ -1196,6 +1189,40 @@ func TestAFillRefusedByL2IsNotKeptInL1(t *testing.T) {
 		assert.Equal(t, "v1", <-racing)
 		assert.Equal(t, "v2", rig.version(t, key))
 	})
+}
+
+// A loaded value is served without an L1 copy when L2 could not check the
+// fill: both an error and a breaker skip leave a possible tombstone unobserved.
+func TestAnUnverifiedFillIsNotKeptInL1(t *testing.T) {
+	t.Parallel()
+
+	for name, openBreaker := range map[string]bool{"L2 call fails": false, "breaker skips L2": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				remote, src, key := newFakeRemote(), newSource(), tiercache.KeyOf("a")
+				rig := newHarness(t, remote, src, func(cfg *tiercache.Config) { cfg.DisableInvalidation = true })
+				require.NoError(t, remote.Tombstone(t.Context(), "tc:"+rig.name+":"+key, 5*time.Second))
+				remote.fail(errRemoteDown)
+
+				if openBreaker {
+					for i := range 10 {
+						other := tiercache.KeyOf(fmt.Sprint("outage-", i))
+						src.set(other, 1)
+						require.Equal(t, "v1", rig.version(t, other))
+					}
+
+					require.InDelta(t, 1, rig.metric(t, "tiercache_circuit_breaker_state", nil), 0)
+					remote.fail(nil)
+				}
+
+				src.set(key, 1)
+				require.Equal(t, "v1", rig.version(t, key))
+				src.set(key, 2)
+				assert.Equal(t, "v2", rig.version(t, key), "the unverified first load did not become an L1 hit")
+			})
+		})
+	}
 }
 
 // A panic in the code a lookup calls is that lookup's failure: every caller

@@ -1,12 +1,8 @@
 # pgx
 
-Shared PostgreSQL access for golang-basics services: a `jackc/pgx` pool with
-the cross-cutting concerns every service repeats — configuration, server-side
-guard rails, readiness, tracing, metrics, versioned migrations and a light
-[unit of work](#unit-of-work). It stops at "give me a healthy `*pgxpool.Pool`"
-and a transaction boundary; queries, repositories and the domain
-model stay in the service ([`services/tasks/internal/store`](../../services/tasks/internal/store)
-is the worked example).
+Shared PostgreSQL access with configuration, verified timeouts, health checks,
+tracing, metrics, migrations, and a lightweight [unit of work](#unit-of-work).
+Queries and domain models remain in services.
 
 ## Usage
 
@@ -48,14 +44,9 @@ the `TASKS_` prefix the keys are:
 
 `DB_HOST` takes an IPv6 literal with or without brackets.
 
-`Config.Validate()` checks, without connecting, everything `New` would refuse
-on the config alone: no `DATABASE_URL` and no user or no password, a DSN pgx
-cannot parse (host, port, `sslmode`, TLS files), negative sizes and
-durations, `DB_MIN_CONNS` above `DB_MAX_CONNS`, a `DB_OP_TIMEOUT` that is not
-above `DB_STATEMENT_TIMEOUT`, a password file that is missing or empty, a CA
-file that is not a sound PEM bundle or that the `sslmode` would not use.
-`LoadConfig` / `LoadConfigFrom` and `New` run it; the error wraps
-`pgx.ErrConfig` (`errors.Is`) and never contains the password.
+`Config.Validate()` checks credentials, DSNs, TLS files, pool limits, and
+timeout relationships without connecting. `LoadConfig`, `LoadConfigFrom`, and
+`New` apply it. Errors wrap `pgx.ErrConfig` and never contain passwords.
 
 `DB_CONNECT_TIMEOUT` is no longer read — the key is `DB_DIAL_TIMEOUT`.
 `LoadConfig` and `httpx.LoadYAML` refuse an environment that still sets it
@@ -74,27 +65,14 @@ queued behind a long lock, or a code path that forgot to commit.
 
 ## Deadlines
 
-The session timeouts are enforced by the server, so they bound only what the
-server sees. Two waits it does not see last as long as the context of the
-call: waiting for a free connection when the pool is exhausted, and waiting
-for an answer over a network path that went dead after the connection was
-made. A request context usually has a deadline; a worker's, a relay's or
-`context.Background()` does not.
+Server-side timeouts cannot cover pool acquisition or unresponsive networks.
+`DB_OP_TIMEOUT` bounds those client-side waits for every `db.Conn` call,
+including result reading and `InTx` begin and commit. It does not bound the
+whole unit.
 
-`DB_OP_TIMEOUT` is the client-side bound for those. Unless it is `0`, every call on
-`db.Conn(ctx)` — in a unit of work or outside — runs under that deadline on
-top of the context's own: getting a connection, the statement, and reading
-its result (until `Rows` are closed or read to the end, a `Row` is scanned,
-`BatchResults` are closed). `InTx` puts the same deadline on its begin, which
-is what waits for a connection, and on its commit; the unit as a whole is not
-bounded by it. It has to be above `DB_STATEMENT_TIMEOUT` (`Validate` refuses
-it otherwise), so that the server's cancellation answers first: its error
-names the cause and the connection stays usable, while a client-side deadline
-that fires mid-statement closes the connection. The default is 35s — the
-default statement timeout (30s) plus the default dial timeout (5s), which a
-call that first has to open a connection may spend before its statement
-starts. A statement that raises its own limit (`SET LOCAL statement_timeout`)
-and runs through `db.Conn` is still under `DB_OP_TIMEOUT`.
+It must exceed `DB_STATEMENT_TIMEOUT` so server cancellation preserves the
+connection. The default 35s allows 30s for the statement and 5s for dialing.
+Statements with `SET LOCAL statement_timeout` still honor `DB_OP_TIMEOUT`.
 
 | Call | Client-side bound |
 | --- | --- |
@@ -187,17 +165,10 @@ err := db.InTx(ctx, func(ctx context.Context) error {
 | `WithRetry(n)` | Up to `n` attempts in total on a serialization failure or deadlock (`40001`, `40P01`), with a short random pause. Each attempt calls `fn` again in a new transaction. |
 | `WithSavepoint()` | A nested `InTx` runs in a savepoint: its failure undoes only its own statements and hooks. |
 
-**Nesting.** An `InTx` inside another unit of the same `DB` joins it: one
-transaction, committed by the outermost call. So a use case that is a unit on
-its own composes into a larger one unchanged. An inner error must be returned
-by the outer function too — a failed statement aborts the PostgreSQL
-transaction, and committing it fails with `pgx.ErrTxCommitRollback`. To
-survive an inner failure, run the inner unit with `WithSavepoint()`.
-
-A nested call cannot change the transaction it joins. One that asks for more
-than the outer unit gives — a stricter `WithIsolation`, or `WithRetry` — fails
-with `ErrTxOptions` before its function runs, instead of quietly running with
-a weaker guarantee. `ReadOnly()` on a nested call is not enforced.
+**Nesting.** An inner `InTx` joins the outer transaction, which commits last.
+Propagate inner errors to avoid committing an aborted transaction, or use
+`WithSavepoint()` to contain them. Nested calls reject stricter isolation and
+`WithRetry` with `ErrTxOptions`; nested `ReadOnly` is not enforced.
 
 **What to keep in mind.**
 

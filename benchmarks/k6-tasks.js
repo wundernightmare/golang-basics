@@ -23,14 +23,12 @@ import { Counter, Rate, Trend } from "k6/metrics";
 const BASE_URL = __ENV.BASE_URL || "http://localhost:8082";
 const SCENARIO = __ENV.SCENARIO || "smoke";
 
-// ── Custom metrics ────────────────────────────────────────────────────────────
 const taskErrors = new Rate("task_errors");
 const tasksCreated = new Counter("tasks_created");
 const cacheHits = new Counter("cache_hits");
 const createLatency = new Trend("create_latency_ms", true);
 const readLatency = new Trend("read_latency_ms", true);
 
-// ── Profiles ──────────────────────────────────────────────────────────────────
 const PROFILES = {
   smoke: { executor: "constant-vus", vus: 20, duration: "30s" },
   load: {
@@ -73,7 +71,6 @@ export const options = {
 
 const JSON_HEADERS = { headers: { "Content-Type": "application/json" } };
 
-// ── Iteration ─────────────────────────────────────────────────────────────────
 export default function () {
   // 1. Create — DB insert + cache warm + Kafka publish.
   const create = http.post(`${BASE_URL}/tasks`, JSON.stringify({ title: "k6 load" }), JSON_HEADERS);

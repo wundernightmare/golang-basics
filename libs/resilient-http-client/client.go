@@ -54,11 +54,9 @@ type options struct {
 	prop propagation.TextMapPropagator
 }
 
-// WithHTTPClient builds on a copy of hc (its Transport, Jar, Timeout and
-// CheckRedirect, which runs after the redirect policy) instead of a client
-// built from the pool settings of [Config]. hc itself is not modified, and
-// [Client.Shutdown] does not close its idle connections. Trust is hc's too: a
-// target with ca_file makes [New] fail.
+// WithHTTPClient uses a copy of hc instead of Config's transport. hc remains
+// unmodified and Shutdown does not close its idle connections. Its redirect
+// hook runs after policy checks; ca_file targets are rejected.
 func WithHTTPClient(hc *http.Client) Option { return func(o *options) { o.hc = hc } }
 
 // WithLogger sets the logger (default: discard).
@@ -155,12 +153,9 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 	return client, nil
 }
 
-// httpClients builds one http.Client per trust store the targets name, keyed
-// by ca_file ("" is the system's). Each has a transport of its own — a
-// transport has one TLS configuration — with the same pool settings, so those
-// limits count per trust store. With [WithHTTPClient] there is one, a copy of
-// the caller's (theirs is never modified), and a ca_file is an error: trust
-// would be that client's, not the file's.
+// httpClients builds one client per ca_file, with independent transport and
+// pool limits. WithHTTPClient instead supplies one copied client and forbids
+// ca_file.
 func (c *Client) httpClients(cfg *Config, applied *options) (map[string]*http.Client, error) {
 	clients := make(map[string]*http.Client)
 
@@ -264,45 +259,30 @@ func (c *Client) BreakerState(target string) (BreakerState, error) {
 	return p.breaker.State(), nil
 }
 
-// Send sends req once under target's policy. req's context is the overall
-// deadline; the target's timeout bounds the attempt, waiting for the rate
-// limiter and bulkhead included.
+// Send performs one attempt under target's policy. The request context bounds
+// the call; the target timeout includes limiter and bulkhead waits.
 //
-// A response with status < 400 is returned with a nil error; the caller must
-// close its body (that releases the bulkhead slot and the attempt's timeout).
-// A body left open is released when the attempt's time is over — the target's
-// timeout or the caller's context — so with neither, it is held for good.
-// Everything else is an [*OutboundError] and a nil response.
+// Status below 400 returns a response; anything else returns [*OutboundError].
+// The caller must close the body to release resources. Attempt timeout and
+// breaker completion include reading or closing it. Read failures return
+// [*OutboundError] and are never retried. Without any deadline, an open body
+// holds its bulkhead slot indefinitely.
 //
-// The attempt is not over until the body is: the timeout covers reading it,
-// a failed Read returns an [*OutboundError] too ([KindTimeout],
-// [KindConnection] or [KindCanceled]), and only then does the circuit breaker
-// hear how the attempt ended — a success once the body is read to the end or
-// closed. A body that fails is never retried: the response was already
-// handed over.
-//
-// An upgraded connection (101 Switching Protocols) is the exception: its body
-// is the connection, and the attempt is over once the protocol has switched.
-// The breaker hears a success then and the target's timeout stops applying;
-// the connection lasts until the body is closed or the caller's context
-// ends, and holds its bulkhead slot that long.
+// For 101 Switching Protocols, the attempt completes at upgrade. The body then
+// represents the connection and holds its bulkhead slot until close or caller
+// cancellation; the target timeout no longer applies.
 func (c *Client) Send(target string, req *http.Request) (*http.Response, error) {
 	return c.send(target, req, false)
 }
 
-// SendWithRetry is [Client.Send] with retries, for requests that are safe to
-// repeat: methods GET, HEAD, OPTIONS, PUT, DELETE, or any request carrying an
-// Idempotency-Key header, and whose body is replayable (nil, http.NoBody or
-// GetBody set — http.NewRequest sets it for in-memory bodies). Anything else
-// is sent once.
+// SendWithRetry retries idempotent requests with replayable bodies. Idempotent
+// methods are GET, HEAD, OPTIONS, PUT, and DELETE; other methods require
+// Idempotency-Key. Bodies must be nil, http.NoBody, or define GetBody.
 //
-// It retries timeouts, connection errors (not a rejected server certificate)
-// and statuses 408, 425, 429 and 5xx but 501/505, up to the target's
-// retry_max_attempts, waiting full-jitter backoff or the response's
-// Retry-After, whichever is longer. It stops early when the caller's context
-// would expire during the wait, when a Retry-After exceeds retry_max_delay,
-// or when the target's retry budget is spent; the last error is returned
-// then, with [OutboundError.RetryBudgetExhausted] set in the last case.
+// Timeouts, connection errors except certificate rejection, and statuses 408,
+// 425, 429, and most 5xx are retried with full-jitter backoff and Retry-After.
+// Attempts stop at configured limits, budget exhaustion, excessive Retry-After,
+// or caller cancellation. Budget exhaustion sets the corresponding error flag.
 func (c *Client) SendWithRetry(target string, req *http.Request) (*http.Response, error) {
 	return c.send(target, req, true)
 }
@@ -552,11 +532,9 @@ func (c *Client) attempt(ctx context.Context, p *policy, req *http.Request, n in
 	return nil, c.statusError(ctx, p, req, resp)
 }
 
-// statusError turns a >= 400 response into its OutboundError: it keeps the
-// head of the body, closes it, and logs (warn for 5xx, debug for 4xx). The
-// unread rest is net/http's to deal with: on HTTP/1.1 it reads a bounded
-// amount for a bounded time after Close to keep the connection (go1.27
-// net/http.maybeDrainBody), on HTTP/2 it resets the stream.
+// statusError converts status >= 400 into OutboundError, retaining a bounded
+// body preview and closing it. net/http drains or resets the remainder as
+// appropriate for the protocol.
 func (c *Client) statusError(ctx context.Context, p *policy, req *http.Request, resp *http.Response) *OutboundError {
 	code := resp.StatusCode
 
@@ -635,15 +613,10 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// responseBody is the body of a successful response. The attempt lasts as
-// long as the body does, so it reports to the circuit breaker when the body
-// is done — read to the end or closed: success; a failed Read: by its kind;
-// the attempt's context ending first (its timeout, or the caller's context):
-// by its kind as well, so the breaker hears even from a caller that never
-// reads or closes. The attempt (bulkhead slot, timeout, in-flight count) is
-// released once: by Close, or by the attempt's context ending — after that
-// nothing more can be read, so a body the caller forgot must not keep a
-// bulkhead slot and hold up Shutdown for the life of the process.
+// responseBody completes the attempt on EOF or Close and reports read or
+// context errors to the breaker. Close or context expiry releases its bulkhead
+// slot, timer, and in-flight count exactly once, so forgotten bodies cannot
+// block Shutdown indefinitely.
 type responseBody struct {
 	rc      io.ReadCloser
 	c       *Client

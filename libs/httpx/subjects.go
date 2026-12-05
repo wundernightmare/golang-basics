@@ -21,24 +21,10 @@ const DebugSubjectAttribute = "debug.subject"
 // tenants or users at a time, not a feature flag store.
 const maxDebugSubjects = 100
 
-// debugSubjects is the set of subjects — tenant ids, user ids, whatever the
-// service identifies its callers by — whose requests are logged at debug
-// level and marked for tracing, for a limited time. It is the "what is wrong
-// with this one customer" switch: no restart, no debug logs for everyone.
-//
-// The operator adds a subject on the admin port:
-//
-//	PUT    /admin/debug-subjects/{subject}?ttl=15m
-//	DELETE /admin/debug-subjects/{subject}
-//	GET    /admin/debug-subjects
-//
-// and the service, once it knows who is calling (in its authenticator),
-// says so:
-//
-//	ctx = srv.DebugSubject(ctx, tenantID)
-//
-// The set lives in this process: with several replicas, add the subject on
-// each (or through whatever fans an admin call out to all pods).
+// debugSubjects enables temporary debug logging and tracing for selected
+// callers through /admin/debug-subjects. Services attach the caller with
+// srv.DebugSubject(ctx, tenantID). State is process-local; configure every
+// replica explicitly.
 type debugSubjects struct {
 	mu      sync.Mutex
 	expires map[string]time.Time
@@ -110,20 +96,10 @@ func (d *debugSubjects) list() map[string]time.Time {
 	return out
 }
 
-// DebugSubject tells the server who a unit of work is for. When subject is
-// under investigation (see PUT /admin/debug-subjects) the returned context
-// logs at debug level, unsampled ([WithDebugLogging]), and the current span
-// gets the [DebugSubjectAttribute] attribute so a tail-sampling collector
-// keeps the trace; otherwise ctx is returned as it is. The check is a map
-// lookup: call it for every request.
-//
-// The subject is known only after the request's span started, so the
-// sampling decision is already taken. With the retroactive buffer on
-// (OTEL_RETRO_BUFFER_MIB, the default) an unsampled trace is exported all
-// the same — the spans of this process; the services behind it still see
-// "not sampled". Without the buffer, a request the head sampler dropped is
-// not brought back. A request that must be traced end to end carries the
-// debug token instead (see [ForceTrace]).
+// DebugSubject enables unsampled debug logging and marks the current span for
+// an active subject. Because head sampling has already occurred, only the
+// retroactive buffer can recover an unsampled local trace; downstream services
+// remain unsampled. Use [ForceTrace] for guaranteed end-to-end tracing.
 func (s *Server) DebugSubject(ctx context.Context, subject string) context.Context {
 	if subject == "" || !s.subjects.active(subject) {
 		return ctx

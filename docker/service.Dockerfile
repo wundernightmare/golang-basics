@@ -1,76 +1,18 @@
 # check=skip=InvalidDefaultArgInFrom
 # ─────────────────────────────────────────────────────────────────────────────
-# One image recipe for every service — parametrised by SERVICE.
+# One image recipe per SERVICE. Build with GO_VERSION from scripts/mise-pins.sh;
+# VERSION, GIT_SHA, and BUILD_TIME supply build metadata. KAFKA_PROVIDER selects
+# rdkafka (cgo, static musl) or franz (pure Go). FIPS=1 uses Go's FIPS module and
+# requires franz. Runtime is non-root distroless/static with no shell, health
+# check, exposed port, or secrets; orchestration owns probes and port publishing.
 #
-#   docker build -f docker/service.Dockerfile \
-#     --build-arg SERVICE=ping \
-#     --build-arg GO_VERSION="$(scripts/mise-pins.sh | sed -n 's/^GO_VERSION=//p')" \
-#     --build-arg KAFKA_PROVIDER=rdkafka \          ← or franz (tasks, consumer, ingest)
-#     --build-arg FIPS=0 \                          ← 1: Go's FIPS 140-3 module (needs franz)
-#     --build-arg VERSION="$(git describe --tags --always --dirty)" \
-#     --build-arg GIT_SHA="$(git rev-parse HEAD)" \
-#     --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-#     -t golang-basics-ping:dev .                      ← context: workspace root
+# The .dockerignore allowlist limits context to go.work*, libs, and the selected
+# service. Other workspace members are removed before building to preserve cache.
 #
-# `just docker-build ping`, docker/stack.yml and both CI pipelines pass exactly
-# these arguments (GO_VERSION always from the mise pin — the build refuses to
-# run without it, and checks that the builder image really is that Go).
-#
-# Build context = workspace root, filtered by the .dockerignore allowlist.
-# Only go.work / go.work.sum, libs/ and services/<SERVICE>/ are copied; the
-# go.work `use` entries that are not in the image (other services, e2e) are
-# dropped before the build, so the workspace resolves exactly as it does on a
-# laptop (same go.work.sum) and editing another service never invalidates
-# this image's layers.
-#
-# Final image
-# ───────────
-#   • distroless/static, non-root (uid 65532), fully static whichever Kafka
-#     provider is linked (KAFKA_PROVIDER, see libs/kafka/README.md):
-#       rdkafka (default) — librdkafka via confluent-kafka-go needs cgo: the
-#                           bundled musl librdkafka.a is linked into a static
-#                           musl binary (-tags musl, -extldflags -static),
-#                           which is why the builder is Alpine;
-#       franz             — franz-go, pure Go: CGO_ENABLED=0 -tags kafka_franz.
-#     Services without Kafka (ping, heartbeat) build with CGO_ENABLED=0
-#     either way; pgx and valkey-go are pure Go.
-#   • FIPS=1: built against Go's frozen FIPS 140-3 module (GOFIPS140 =
-#     GOFIPS140_VERSION), so the binary runs with fips140=on and reports
-#     "fips140": true on /version. Go's own crypto only — refused with the
-#     rdkafka provider (OpenSSL through cgo); docs/RUNTIME.md "FIPS 140-3".
-#   • -trimpath -s -w; Version / Revision / BuildTime stamped into libs/httpx
-#     (build_info, /version, OTel service.version) from VERSION / GIT_SHA /
-#     BUILD_TIME, mirrored in the OCI labels
-#   • no HEALTHCHECK: distroless has no shell or curl to run one, and probes
-#     are the orchestrator's job (k8s liveness /livez, readiness /readyz on the
-#     admin port; docker/stack.yml uses the same endpoints)
-#   • no EXPOSE: the ports are configuration (*_HTTP_ADDR / *_ADMIN_ADDR),
-#     published by compose / the Service manifest
-#   • no secrets, credentials or TLS material in any layer; config is env
-#
-# Base images: registry host by variable, pinned by digest
-# ───────────────────────────────────────────────────────
-# DOCKER_HUB / GCR (see .env.example, CLAUDE.md) prefix every image so a
-# closed network points them at its pull-through cache. Both bases are pinned
-# by digest for byte-for-byte reproducibility and against tag mutation; the tag
-# stays next to the digest for humans. Bumping them:
-#   • Renovate: the `# renovate:` comments are written for a regexManagers
-#     rule (datasource=docker) that rewrites the tag and the digest together —
-#     Renovate is what self-hosted GitLab uses.
-#   • Dependabot (`docker` ecosystem on /docker in .github/dependabot.yml)
-#     cannot follow a `${DOCKER_HUB}/…` FROM line, so on GitHub the weekly
-#     Dependabot run won't bump these: refresh by hand with
-#       docker buildx imagetools inspect <image>:<tag> | sed -n 's/^Digest: *//p'
-#     GOLANG_DIGEST must move with the Go pin in mise.toml — a mismatch fails
-#     the build at the `go env GOVERSION` check below, never silently.
-#
-# The `# check=` directive above only silences BuildKit's warning about the
-# deliberately default-less GO_VERSION; it is read by the built-in frontend.
-# No `# syntax=docker/dockerfile:…` directive on purpose: it makes BuildKit
-# pull the frontend image from Docker Hub on every build, which a closed
-# network cannot do. `--mount=type=cache` is in the frontend bundled with any
-# current Docker / BuildKit.
-# ─────────────────────────────────────────────────────────────────────────────
+# Registry variables support pull-through caches. Base images are digest-pinned;
+# Renovate updates them. GOLANG_DIGEST must match the mise Go pin and is checked
+# at build time. The check directive suppresses the warning for required
+# GO_VERSION. No syntax directive avoids pulling a frontend in closed networks.
 
 # Required: the Go toolchain version, always the mise.toml pin (scripts/
 # mise-pins.sh → GO_VERSION). No default so an image can never be built on a

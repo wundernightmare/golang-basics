@@ -13,22 +13,13 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-// Cache wraps a valkey-go client with the conveniences a service needs: string
-// get/set with TTL, a readiness probe, cache-aside loading ([Aside]) and
-// delete-safe invalidation ([Cache.Tombstone]). It is safe for concurrent
-// use; construct one with [New] and share it.
+// Cache is a concurrent valkey-go wrapper with TTL operations, health checks,
+// [Aside], and [Cache.Tombstone]. Commands are traced; Cache methods use
+// Config.OpTimeout and metrics. ReadyCheck, Subscribe, and direct Client calls
+// have their own deadlines.
 //
-// Every command runs under an OpenTelemetry client span (child of the span in
-// the calling context) via valkeyotel. The commands of Get, Set, SetNX,
-// Replace, Del and Publish are also bounded by Config.OpTimeout and measured
-// — register [Cache.Collectors] to export the metrics. The rest is not: the
-// PING of [Cache.ReadyCheck] has a timeout of its own, a subscription
-// ([Cache.Subscribe]) lives as long as its context, and what goes through
-// [Cache.Client] is the caller's to bound.
-//
-// After [Cache.Close] every method fails with an error that wraps
-// [ErrClosed]; [Aside] still answers from its loader. What goes through
-// [Cache.Client] fails with the library's own valkeygo.ErrClosing.
+// After [Cache.Close], Cache methods wrap [ErrClosed], direct client calls return
+// valkeygo.ErrClosing, and [Aside] still uses its loader.
 type Cache struct {
 	client        valkeygo.Client
 	log           *slog.Logger
@@ -56,15 +47,9 @@ func closedErr(err error) error {
 	return err
 }
 
-// New builds a client from cfg, verifies connectivity with a single PING (so a
-// misconfigured cache fails fast at boot) and returns a ready [Cache]. The
-// caller owns it and must call [Cache.Close]. A cfg that [Config.Validate]
-// rejects is rejected here with the same error, before any dial.
-//
-// New takes no context, so the caller cannot cancel it: a dial and the PING
-// are each given Config.DialTimeout. A server that is down at boot is an
-// error here, not a cache that connects later — a service that starts
-// without its cache decides that from this error.
+// New validates cfg and verifies connectivity with a PING under
+// Config.DialTimeout. Startup fails if the server is unreachable. The caller
+// must call [Cache.Close].
 func New(cfg Config, log *slog.Logger, opts ...Option) (*Cache, error) {
 	var applied options
 	for _, opt := range opts {
@@ -138,13 +123,9 @@ func (c *Cache) do(ctx context.Context, op string, cmd valkeygo.Completed) valke
 	return res
 }
 
-// Client exposes the underlying valkey-go client for commands this wrapper does
-// not surface. Commands sent through it are traced but not measured. What
-// takes a dedicated connection (a blocking command, a pipeline of 2000
-// commands or more, Dedicated / Dedicate) is held to Config.PoolSize: a
-// caller beyond it waits, and gets its context's error if that ends first.
-// Dedicated and Dedicate take no context (the library's signatures): beyond
-// PoolSize they wait until a connection is given back, with no way out.
+// Client exposes the underlying client for other commands, traced but not
+// measured. Dedicated-connection work respects Config.PoolSize. Dedicated and
+// Dedicate take no context, so waits beyond the limit cannot be cancelled.
 func (c *Cache) Client() valkeygo.Client { return c.client }
 
 // Get returns the value at key. The boolean is false on a cache miss (a missing

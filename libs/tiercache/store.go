@@ -1,44 +1,16 @@
 package tiercache
 
-// Store is L1: a bounded amount of memory in the process that holds the
-// entries it has room for and forgets the rest. Two are provided — offheap
-// and onheap, in the packages of those names — and a service may bring its
-// own; storetest.Run is the proof that one keeps this contract.
+// Store is a bounded, concurrent L1 store. storetest.Run verifies custom
+// implementations against these requirements:
 //
-// The contract says what a [Cache] relies on, not how a store is built: what
-// it evicts and when, how it is laid out and where its memory lives are its
-// own business.
-//
-//   - Concurrency. Every method may be called from any number of goroutines
-//     at once, and takes effect at one instant between its call and its
-//     return.
-//
-//   - No failures, no waiting. A method does no I/O, returns no error and
-//     blocks on nothing but the store's own short critical sections: Get is
-//     on the path of every read of the cache.
-//
-//   - Keys and values. A key is a non-empty string of up to [MaxKeyLen]
-//     bytes, a value any bytes, none included; neither needs to be text. A
-//     value of no bytes is a value: it is found.
-//
-//   - A store forgets, and never misremembers. Get may report any key as not
-//     found, at any time — that is eviction. What it must never do is report
-//     a value other than the one given to the latest Set of that key: not
-//     another key's, not a part of one, and not an earlier one. In
-//     particular, once Delete or Reset has returned, and once a Set has
-//     returned whether it kept its value or not, the value that was there
-//     before is gone for good.
-//
-//   - A store is of use. With no other call in between, a Get that follows a
-//     Set of an entry within MaxEntry finds it.
-//
-//   - Nothing is shared. A store keeps no reference to the value given to
-//     Set nor to the buffer given to Get after the call returns, and changes
-//     neither beyond appending to that buffer; what Get returns is the
-//     caller's.
-//
-//   - Bounded memory. Bytes never exceeds the capacity the store was built
-//     with, as its provider documents it, however much is written.
+//   - Methods perform no I/O and block only on short internal critical sections.
+//   - Keys are non-empty and at most [MaxKeyLen] bytes. Values are arbitrary
+//     bytes; empty values are present values.
+//   - Get may evict any entry but must never return another or earlier value.
+//     Completed Set, Delete, and Reset calls make prior values unreachable.
+//   - A Get immediately after Set finds any entry within MaxEntry.
+//   - Calls retain no caller buffers and mutate dst only by appending.
+//   - Bytes never exceeds the provider's documented capacity.
 type Store interface {
 	// Get appends the value at key to dst and returns the result, or returns
 	// dst as it was and false.

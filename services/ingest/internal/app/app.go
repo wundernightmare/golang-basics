@@ -178,12 +178,8 @@ func runIngest(ctx, bootCtx context.Context, cfg config.Config, srv *httpx.Serve
 	return serveIngest(ctx, srv, writer, pipe, cfg.Ingest.DrainTimeout, logger)
 }
 
-// serveIngest runs the server and the archive writer until ctx is cancelled.
-// Shutdown order: the server drains first — every request in flight gets its
-// answer from a sink that is still running, or a 503 — and only then the
-// writer flushes its last batch and the Kafka sends finish. What remains
-// after that is the second copy of events a sink already holds, never an
-// acknowledged event without a home; it is bounded by drainTimeout and
+// serveIngest drains HTTP before flushing the writer and finishing Kafka sends.
+// Only redundant second copies may remain after drainTimeout; their count is
 // reported.
 func serveIngest(ctx context.Context, srv *httpx.Server, writer *archive.Writer, pipe *pipeline.Pipeline, drainTimeout time.Duration, log *slog.Logger) error {
 	// The writer outlives the signal until the server has drained, and a

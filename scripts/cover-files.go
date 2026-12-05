@@ -1,19 +1,10 @@
 //go:build ignore
 
-// cover-files — the files the coverage gate cannot see.
+// cover-files fails when a buildable, non-excluded Go file with executable code
+// is absent from the merged coverage profile. Such files otherwise bypass the
+// coverage gate instead of counting as 0%.
 //
 //	go run scripts/cover-files.go <workspace-root> <merged-profile>
-//
-// A coverage profile lists the files of the packages that were built into
-// some instrumented binary. A package no test binary and no e2e binary
-// contains is simply absent: it is not at 0%, it is not in the profile, and
-// neither the file floor nor the total of .testcoverage.yml ever counts it.
-// That is how an untested package passes a 30%-per-file gate.
-//
-// This lists every Go file of the workspace (go.work's modules) that has
-// executable code, is built by default (its build constraints hold) and is
-// not excluded in .testcoverage.yml, yet has no entry in the merged profile —
-// and exits 1 when there is one. scripts/cover.sh gate runs it.
 package main
 
 import (

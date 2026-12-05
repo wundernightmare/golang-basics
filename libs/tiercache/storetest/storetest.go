@@ -1,13 +1,5 @@
-// Package storetest is the conformance suite of [tiercache.Store]: what a
-// cache relies on its L1 for, checked against the store itself. The stores
-// of offheap and onheap run it; a service that brings its own store runs it
-// too, from a test:
-//
-//	func TestStore(t *testing.T) {
-//		storetest.Run(t, mystore.New, storetest.Capacity{Ask: 8 << 20, Bound: 8 << 20})
-//	}
-//
-// It is test code in a non-test file, imported by tests only.
+// Package storetest verifies custom [tiercache.Store] implementations with Run.
+// It is test code in a non-test file, imported only by tests.
 package storetest
 
 import (

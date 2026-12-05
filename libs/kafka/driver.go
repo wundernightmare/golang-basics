@@ -8,23 +8,9 @@ import (
 	"sync"
 )
 
-// Driver is one Kafka client library behind the [Producer] / [Consumer]
-// API. Two ship with the repo, each its own module so a service links
-// exactly one:
-//
-//   - libs/kafka-rdkafka — librdkafka through confluent-kafka-go (cgo; a
-//     static musl binary in the image). The default.
-//   - libs/kafka-franz — franz-go, pure Go (CGO_ENABLED=0).
-//
-// A provider registers itself from its package init, the database/sql way:
-// a service imports it for its side effect (services/*/internal/kafkaprovider
-// picks one by build tag) and keeps calling [NewProducer] / [NewConsumer].
-//
-// Drivers supply primitives only. Everything a service relies on —
-// commit-after-handle, retries, Permanent, dead-lettering, drain, trace
-// propagation, spans and metric names — lives once in this package and is
-// held to the same behaviour by the conformance suite (libs/kafka/kafkatest)
-// every driver runs.
+// Driver implements the client primitives behind [Producer] and [Consumer].
+// Providers register through init when imported for side effects. This package
+// owns delivery, retries, tracing, and metrics; kafkatest verifies consistency.
 type Driver interface {
 	// Name is "rdkafka" or "franz": the provider label of kafka_client_info
 	// and the provider field of the startup log.

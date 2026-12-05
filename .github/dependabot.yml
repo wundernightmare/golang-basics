@@ -1,14 +1,6 @@
-# Dependabot — weekly, grouped, with a 7-day cooldown on every ecosystem (the
-# same window as the pnpm `minimumReleaseAge` / .npmrc `min-release-age`: a
-# freshly published release is not proposed until it has been out a week).
-#
-# What is NOT here, on purpose:
-# - tool pins (mise*.toml) — bumped by hand; scripts/mise-pins.sh feeds CI;
-# - base-image digests in docker/service.Dockerfile — the FROM lines carry a
-#   `${DOCKER_HUB}` / `${GCR}` registry variable Dependabot cannot resolve,
-#   so the `docker` entry below will not bump them; they carry `# renovate:`
-#   comments for a Renovate regex manager (what a self-hosted GitLab runs)
-#   and the refresh command is documented in the Dockerfile header.
+# Weekly grouped updates with a 7-day release cooldown. Tool pins are manual.
+# Variable-based Dockerfile images use Renovate comments and the refresh command
+# in the Dockerfile because Dependabot cannot resolve their registries.
 version: 2
 updates:
   # Every `uses:` is pinned to a full commit SHA (semgrep blocks tags);

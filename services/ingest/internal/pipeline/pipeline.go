@@ -1,35 +1,12 @@
-// Package pipeline is the write path of the ingest service: every accepted
-// event is offered to two sinks — Kafka and the S3 archive — and the request
-// is answered as soon as either has made the whole batch durable.
+// Package pipeline offers each event to Kafka and the S3 archive and
+// acknowledges the request when either sink makes the batch durable. Before
+// acknowledgement, events exist only in process memory and remain the client's
+// responsibility. Loss of a redundant second copy is measured.
 //
-// The rule that gives the service its guarantees:
-//
-//	An acknowledgement is sent only after a sink confirmed. Until then the
-//	events exist in this process's memory alone, and the client still holds
-//	them.
-//
-// So there is nothing to lose that was promised: a pod killed at any moment
-// (OOM, eviction, node loss, a rollout) takes with it only requests that were
-// never answered, which the client sends again. What a dying pod can lose is
-// the *second* copy of an event the first sink already holds — the archive
-// copy of a batch still lingering, or a Kafka record still in the client —
-// and that is counted, not hidden.
-//
-// The two sinks behave differently and are driven differently:
-//
-//   - Kafka acknowledges a record in milliseconds; each event is one send
-//     (libs/kafka batches them underneath). While Kafka is healthy it answers
-//     every request, and the archive batch can linger for seconds, growing
-//     into few large objects.
-//   - The archive acknowledges a batch (archive.Writer: one object per
-//     flush). A request waits for it only when Kafka does not answer — its
-//     circuit is open, it failed, or it is slower than KafkaAckGrace — and
-//     then the batch is flushed within UrgentLinger instead.
-//
-// Each sink has a circuit breaker so a sink that is down is skipped at once
-// rather than waited on, and what the process holds unconfirmed is bounded
-// (MaxInFlightBytes): past it requests are refused with [ErrOverloaded]
-// instead of the pod growing until the kernel kills it.
+// Kafka normally acknowledges individual events while archive writes batch.
+// Kafka failure, an open circuit, or KafkaAckGrace expiry triggers an urgent
+// archive flush. Circuit breakers skip unavailable sinks; MaxInFlightBytes
+// bounds unconfirmed memory and excess requests fail with [ErrOverloaded].
 package pipeline
 
 import (
@@ -259,12 +236,8 @@ func (p *Pipeline) reserve(size int64) bool {
 	}
 }
 
-// publish sends every event to Kafka, each in its own goroutine (a send
-// blocks until the brokers acknowledge; the client batches concurrent sends),
-// and returns a channel that yields once: nil when all were acknowledged,
-// the first error otherwise. When Kafka is not offered the events at all it
-// returns the reason instead, and has already settled the request's Kafka
-// half.
+// publish sends events concurrently and yields the first error or nil once all
+// are acknowledged. If Kafka is skipped, it settles that half with the reason.
 func (p *Pipeline) publish(ctx context.Context, req *request, events []Event) (<-chan error, error) {
 	skip := func(reason string, err error) (<-chan error, error) {
 		p.metrics.kafkaSkipped.WithLabelValues(reason).Add(float64(len(events)))

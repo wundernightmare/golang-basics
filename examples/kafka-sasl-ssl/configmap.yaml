@@ -1,15 +1,9 @@
-# The client side of the example on Kubernetes: settings in a ConfigMap (the
-# service's config.yaml), credentials in a Secret, both mounted as files.
-#
-#   kubectl create secret generic consumer-kafka \
-#     --from-file=ca.crt=certs/ca.crt --from-literal=sasl-password=app-secret
+# Mounts consumer configuration and credentials as files:
+#   kubectl create secret generic consumer-kafka --from-file=ca.crt=certs/ca.crt \
+#     --from-literal=sasl-password=app-secret
 #   kubectl apply -f configmap.yaml
-#
-# Only what the service reads lives here; every key, its env name and
-# default: `consumer --config-reference` (libs/kafka Config). Buffer sizes
-# and the assignment strategy are named keys — the *_extra_properties may
-# not set them. The extra properties are librdkafka's (the default build);
-# a franz-go build (KAFKA_PROVIDER=franz) refuses them: leave them out there.
+# See consumer --config-reference for keys. Extra properties are librdkafka-only;
+# omit them with KAFKA_PROVIDER=franz.
 apiVersion: v1
 kind: ConfigMap
 metadata:

@@ -171,12 +171,8 @@ func commonOpts(cfg kafka.Config, hooks kgo.Hook) ([]kgo.Opt, error) {
 	return opts, nil
 }
 
-// producerOpts are the produce-side options, shared by the producer and the
-// consumer's dead-letter publishing: every in-sync replica acknowledges
-// (idempotence, on by default, requires it), batches compressed with a
-// fallback to none when compression does not shrink them, delivery bounded
-// by KAFKA_PUBLISH_TIMEOUT, and the buffer bounded in records AND bytes
-// (franz-go bounds only records by default).
+// producerOpts enables idempotent acknowledged sends, compression,
+// KAFKA_PUBLISH_TIMEOUT, and record and byte bounds shared with DLQ publishing.
 func producerOpts(cfg kafka.Config) []kgo.Opt {
 	return []kgo.Opt{
 		kgo.RequiredAcks(kgo.AllISRAcks()),
@@ -206,9 +202,8 @@ func consumerOpts(cfg kafka.Config) []kgo.Opt {
 		kgo.ConsumerGroup(cfg.Group),
 		kgo.ConsumeTopics(subscription(cfg.Topics)...),
 		kgo.DisableAutoCommit(),
-		// Rebalances wait until the loop has processed and committed the
-		// batch it polled (AllowRebalance), so a partition is never handed
-		// to another member with processed-but-uncommitted records on it.
+		// BlockRebalanceOnPoll holds rebalances until the batch commits, preventing
+		// another member from receiving processed but uncommitted records.
 		kgo.BlockRebalanceOnPoll(),
 		kgo.Balancers(balancer(cfg.AssignmentStrategy)),
 		kgo.SessionTimeout(msDuration(cfg.SessionTimeoutMs)),

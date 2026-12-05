@@ -100,38 +100,20 @@ README; this file is only the high-signal, easy-to-miss bits.
   `// indirect` require in a module that does not import it, or a go.sum
   missing the workspace-resolved entries, builds fine and is invisible until
   this check — run `just tidy` after any `go get` and commit the result.
-- **Observability is opt-in.** `docker/observability.yml` (Jaeger +
-  VictoriaMetrics + Grafana) is the receiving end; unless `*_OTEL_ENABLED=true`, `otelx`
-  installs only the propagators — the global tracer provider is left as it
-  was, the one `Init` returns is a no-op — so no code path
-  requires a collector. Export is OTLP over **HTTP** (`:4318`) and **TLS by
-  default**: a local collector needs `*_OTEL_EXPORTER_OTLP_INSECURE=true`.
-  Metrics are Prometheus-only (scraped from the admin port); there is no OTel
-  meter provider, on purpose. **Sampling is decided in two places**: the
-  collector tail-samples (`docker/observability/otel-collector.yml`: errors,
-  slow, `debug.subject`, a share of the rest — `OTEL_TAIL_*`), so services
-  keep head sampling at 1.0 (`*_OTEL_TRACES_SAMPLER_RATIO`); a lower ratio
-  hides traces from the collector. That file is tested as
-  shipped by `libs/otelx/integration` — change a policy there, prove it there.
+- **Observability is opt-in.** Unless `*_OTEL_ENABLED=true`, `otelx` installs
+  only propagators and a no-op provider. OTLP uses HTTP and TLS; local collectors
+  need `*_OTEL_EXPORTER_OTLP_INSECURE=true`. Metrics use Prometheus only.
+  Services head-sample at 1.0 so the tail-sampling collector receives complete
+  traces; each collector must see the whole trace. The shipped collector config
+  is tested by `libs/otelx/integration`.
   **The head sampler is ours** (`libs/otelx/sampler.go`): children follow the
-  parent, an edge (`*_OTEL_TRACES_REDRAW_REMOTE_PARENT=true`) redraws a remote
-  parent and drops its tracestate, a request with the debug token is forced
-  and marked `dbg=1` for the services behind (`httpx.ForceTrace` /
-  `FollowDebugTrace` — a library that starts the span of a unit of work calls
-  the latter; an httpx server follows the mark of an incoming request only
-  with `*_DEBUG_TRACE_TRUST_REMOTE=true` and drops it otherwise, tracing on
-  or off). **Unsampled spans wait in `libs/otelx/retro`** — an arena of
-  byte rings of a fixed size (`*_OTEL_RETRO_BUFFER_MIB`) — and a warn / error
-  line of their trace exports them; so `trace_id` in a log line means "there
-  is a trace", and an unsampled trace is logged as `trace_unsampled_id`. Keep
-  the arena's invariants when touching it: no per-span heap object survives
-  `OnEnd`, nothing shared is written per span outside a shard's lock, the
-  codec reads back every field it writes (its tests fail otherwise).
-  Metric names, labels, units and buckets are a
-  contract shared with nodejs-basics, written down in `docs/METRICS.md`: a new
-  or renamed metric changes that file (and the sibling repo) first. What the
-  broker or a server-side exporter measures better (consumer-group lag,
-  Postgres/Valkey server state) is not collected in the services.
+  parent, an edge (`*_OTEL_TRACES_REDRAW_REMOTE_PARENT=true`) redraws untrusted
+  parents and drops tracestate, and a debug token forces `dbg=1`. Servers follow
+  remote marks only with `*_DEBUG_TRACE_TRUST_REMOTE=true`.
+  **Unsampled spans wait in `libs/otelx/retro`** and export on warn/error logs.
+  `trace_id` links to an exported trace; `trace_unsampled_id` only correlates
+  logs. Preserve the arena's fixed memory budget and per-shard locking. Metric
+  names follow `docs/METRICS.md`; broker and server metrics belong to exporters.
 - Go runtime settings come from the container, not the manifest
   (`docs/RUNTIME.md`): `httpx.Server.Run` sets the memory limit from the cgroup
   (`*_RUNTIME_MEMORY_LIMIT_RATIO`) and the traceback level; `GOMAXPROCS` is the
@@ -177,19 +159,11 @@ README; this file is only the high-signal, easy-to-miss bits.
   (`golang-basics-deps`) + host ports, so one Postgres/Valkey/Kafka stack serves
   every worktree (`just infra-up`). `docker/stack.yml` runs the `tasks`/`consumer`
   images on that network (`just stack-up`).
-- **Data services need deps.** `tasks`/`consumer`/`ingest` talk to
-  Postgres/Valkey/Kafka/S3. Their integration tests use
-  testcontainers through `libs/testx/containers`, so `just mod <m> test` needs
-  a Docker daemon and the suites skip under `-short`. A module needs Docker
-  exactly when its `go.mod` requires `libs/testx/containers`; CI derives the
-  integration matrix from that (and runs a service with internal/kafkaprovider
-  once more with `-tags kafka_franz`). `ping`, `heartbeat` and every library's
-  own module stay Docker-free — and so do their module
-  graphs: `libs/testx` (the light harness) pulls no Docker client. A library that
-  needs a container-backed suite gets a nested module next to its code
-  (`libs/resilient-http-client/integration`, `libs/grpcx/integration`, `libs/otelx/integration`, `libs/pgx/integration`, `libs/s3/integration`, `libs/valkey/integration`, `libs/tiercache/integration`, `libs/kafka-rdkafka/integration`, `libs/kafka-franz/integration` (both run the conformance suite, itself the module `libs/kafka/kafkatest`), `libs/secret/compat`: own `go.mod`, in `go.work`), never a
-  `libs/testx/containers` require in its own `go.mod` and never one shared "all integration tests"
-  module.
+- **Data services need deps.** Integration tests use testcontainers through
+  `libs/testx/containers`, so they require Docker and skip under `-short`; CI
+  derives its matrix from that requirement. A library's own module and tests
+  remain Docker-free. Container-backed suites live in nested integration
+  modules, keeping their dependencies out of the library being tested.
 
 ## Conventions
 
@@ -264,16 +238,13 @@ README; this file is only the high-signal, easy-to-miss bits.
   not a dual write.
 - **The ingest vertical is the one sanctioned dual write**, and only because
   of its acknowledgement rule: `services/ingest` answers a batch after Kafka
-  *or* the S3 archive made it durable, never before, so it holds no state
-  (no volume, no `emptyDir`) and a killed pod loses nothing it promised.
-  Keep that rule when changing `internal/pipeline`: nothing may acknowledge
-  from memory. The sinks are driven through `resilience.Breaker` (libs/resilience, one each),
-  what is unconfirmed is bounded (`MAX_IN_FLIGHT_BYTES` → 429), every wait
-  is a config key, and the archive format and layout (`internal/shard`,
-  `internal/archive`) are a contract with the compactor and any replay tool
-  — version the header, do not change records in place. Its chaos and
-  SIGKILL tests (`internal/integration`) are the proof; a change to the
-  write path that does not keep them green is not done.
+  *or* the S3 archive made it durable, never before. Unconfirmed events stay
+  in memory; only diagnostic artifacts use an `emptyDir`, so a killed pod
+  loses no acknowledged event. Keep that rule in `internal/pipeline`:
+  nothing may acknowledge from memory. Sinks use `resilience.Breaker`,
+  `MAX_IN_FLIGHT_BYTES` bounds unconfirmed bytes, every wait is configurable,
+  and the archive format is a versioned contract with compaction and replay.
+  Its chaos and SIGKILL tests are the proof.
 - **Log with the context**: `log.InfoContext(ctx, …)`, never bare `log.Info` in
   request or message handling — that is what stamps `trace_id`/`span_id`.
   Debug/info are sampled (`*_LOG_SAMPLE_*`); anything that must always be seen
@@ -288,35 +259,20 @@ README; this file is only the high-signal, easy-to-miss bits.
   containers for the data libs. When you add a signal (a metric, a span, a log
   field), extend the contract test in `libs/otelx/telemetry_test.go` or the
   module's `telemetry_test.go`; do not assert it against a mock.
-- **Tests are plain `go test` + testify.** `func TestX(t *testing.T)`,
-  `t.Run` sub-tests, table tests, `t.Parallel()` where nothing swaps globals
-  (`testx.Recorder` does not: its provider and propagator are passed to the
-  code under test). No test framework, no per-test Allure plugin in
-  the unit and integration layers: their report is `gotestsum --junitfile` →
-  `allure generate`. **The e2e suite alone uses testo + testo-allure**
-  (`e2e/report_test.go`; depguard keeps both out of every other module):
-  every Test function there is one `scenario(t, feature, func(t T) {…})`,
-  sub-tests are `testo.Run`, and nothing a later line needs may sit inside a
-  step — a step is a sub-test, so `-run` with a sub-test pattern skips it.
-  `scripts/allure-collect.sh` merges its native results with the JUnit files
-  and drops the e2e JUnit they replace. Helpers come from
-  three `_test`-only modules — `libs/testx` (Recorder, LogBuffer, Metric,
-  NoMetric, LintMetrics, Unique, NewDNS, Main / CheckLeaks), `libs/testx/containers` (`Postgres/Valkey/Kafka/S3`, one
-  per test binary via `TestMain` → `containers.Main`; `Proxied`/`Pause` for
-  chaos) and `libs/testx/contract` (OpenAPI / JSON Schema validation). Tests
-  isolate with `testx.Unique` (a schema, a key prefix, a topic), never a
-  fresh container. A depguard rule keeps all of them out of non-test code.
+- **Tests are plain `go test` + testify.** Unit and integration reports use
+  gotestsum; e2e alone uses testo scenarios and native Allure steps. Do not put
+  dependencies inside steps because `-run` may skip them. Helpers stay in the
+  `_test`-only modules `libs/testx`, `libs/testx/containers`, and
+  `libs/testx/contract`; tests isolate with `testx.Unique`, not fresh containers.
 - **Every test package checks for goroutine leaks**: `TestMain` is
   `os.Exit(testx.Main(m))`, `containers.Main(m)` with the shared containers,
   or `goleak.VerifyTestMain(m)` in a module without `libs/testx`.
   `scripts/leak-check.sh` (`just leak-check`, in `just ci`) fails a new test
   package without one; a leak is fixed (Close / Stop / cancel), not ignored.
 - **Rules over sequences are property tests** (rapid; `libs/resilience`,
-  `libs/tiercache`): a state machine, a model to compare against, an invariant
-  of any history — not for what one table of examples says as well. They are
-  unit tests (`-short`, virtual time via `inBubble{t}` under synctest) and keep
-  rapid's full check count there. A property is only worth its name once a
-  deliberately broken implementation fails it: try that before committing one.
+  `libs/tiercache`): test invariants across histories with a state machine or
+  model. Keep full check counts under `-short` and virtual time. Prove the
+  property fails on a deliberately broken implementation.
 - **One layer per behaviour** (README "Tests" table): unit for logic and
   wiring, contract for the telemetry signals, integration for the libs against
   real dependencies and the tasks vertical, e2e only for what a real process
@@ -325,17 +281,11 @@ README; this file is only the high-signal, easy-to-miss bits.
 - **Coverage is the covdata merge of unit + integration + e2e**
   (`scripts/cover.sh`, `just cov-check`, `.testcoverage.yml`). Tests write
   `-test.gocoverdir`, e2e binaries are built with `COVER=1` and write
-  `GOCOVERDIR`. Raise the threshold when it improves; lower only with a reason.
-  The pure-logic libraries also have a floor on the unit layer alone
-  (`.testcoverage.unit.yml`): logic there is pinned by `-short` tests, not
-  by an integration test passing through it.
-  A new package must reach some layer's profile: the gate
-  (`scripts/cover-files.go`) fails on a file with code that no instrumented
-  binary contained — add a test or have e2e run the binary, or exclude the
-  path in `.testcoverage.yml` with the reason (test code only).
-  The gate is `scripts/cover.sh gate`, never a bare `go-test-coverage`: with
-  no go.mod at the workspace root the tool names files per module, and every
-  `^libs/…` exclude and override in `.testcoverage.yml` matches nothing.
+  `GOCOVERDIR`. Raise thresholds when coverage improves. Pure-logic libraries
+  also have a unit-only floor in `.testcoverage.unit.yml`.
+  Every code file must appear in a layer's profile; `scripts/cover-files.go`
+  fails otherwise. Always use `scripts/cover.sh gate`, never bare
+  `go-test-coverage`, because workspace-relative excludes need its root module.
 - **Mutation testing is scoped**: `just mutate <module>` runs gremlins on the
   modules with a `.gremlins.yaml` (`libs/resilient-http-client`, `libs/grpcx`,
   `libs/resilience`, `libs/httpx`, `libs/tiercache`, `libs/tiercache/credential`,
@@ -352,14 +302,9 @@ README; this file is only the high-signal, easy-to-miss bits.
   `UPSTREAM-WORKAROUND(<dependency> <version>)` in the comment, a row in
   `docs/UPSTREAM-WORKAROUNDS.md`, and — where one can be written — a `TestUpstream…` test that asserts the defect and fails when an
   upgrade fixes it. Removing the workaround removes all three.
-- **Chaos before trusting resilience code**: a code path written for a
-  failing dependency (optional readiness, the outbox relay, cache
-  fall-through, a timeout) gets a chaos test with `containers.Proxied`
-  (or `containers.Pause` for Kafka, which a proxy cannot front), and restores the dependency on cleanup.
-  Every outbound call must carry its own deadline (`VALKEY_OP_TIMEOUT`,
-  `KAFKA_PUBLISH_TIMEOUT`, `S3_OP_TIMEOUT`, `DB_OP_TIMEOUT` for calls through
-  `db.Conn` / `db.InTx`, the readiness check timeout) — a request context
-  is not a deadline.
+- **Chaos before trusting resilience code**: fault-dependent paths need tests
+  with `containers.Proxied` or `containers.Pause`, restored on cleanup. Every
+  outbound call needs its own deadline; a request context alone is not enough.
 - **Schemathesis owns "bad input → 4xx"**: do not hand-write validation
   tests for what the schema already says (`minLength`, documented responses);
   `just schemathesis <svc>` generates them. Unit tests own business
@@ -367,12 +312,10 @@ README; this file is only the high-signal, easy-to-miss bits.
   service has a `.tsp` contract; a new service gets one before its first
   handler test.
 - **Contracts are generated, never edited**: change `api/tsp/*.tsp`, run
-  `just contracts`, commit the emitted OpenAPI / JSON Schema and the Go types
-  in `libs/contracts`. Services use `tasksapi.*` / `events.*` at the wire;
-  the `domain` model is internal. `just contracts-check` (CI `contracts`)
-  fails on stale outputs and on oasdiff breaking changes (waivers with a
-  reason and removal trigger go in `api/oasdiff-breaking.ignore`). Event schemas:
-  add optional fields only; never remove or retype.
+  `just contracts`, and commit all outputs. Services use `tasksapi.*` and
+  `events.*` at the wire; `domain` stays internal. `just contracts-check`
+  rejects stale outputs and breaking changes. Event schemas only add optional
+  fields.
 - **Load tests (k6) stay outside Allure**: they run on the load stand and
   report there; do not wire k6 summaries into the test report.
 - **Coverage must not regress**: the `coverage` job diffs a PR's breakdown

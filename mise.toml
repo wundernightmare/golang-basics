@@ -1,33 +1,7 @@
-# mise tool versions — the CORE profile.
-#
-# Pins the toolchain so clones / worktrees / CI all resolve the same binaries.
-# This file holds only what the everyday loop needs (`just ci`, `just
-# contracts`, `just e2e`): Go and the Go-side tools, just, shellcheck, and
-# Node + pnpm for the TypeSpec contracts in api/ (the only Node code left).
-#
-# Everything else is an opt-in PROFILE — mise's environment-specific config
-# files, `mise.<ENV>.toml`, layered on top of this one when MISE_ENV names
-# them (comma-separated for several):
-#
-#   mise.appsec.toml  semgrep, gitleaks, osv-scanner, hadolint, syft, grype,
-#                     cosign, govulncheck             `just setup-appsec`
-#   mise.ide.toml     gopls, dlv, gotests, gomodifytags, impl (VS Code)
-#                                                     `just setup-ide`
-#   mise.perf.toml    k6, benchstat, gremlins, go-test-coverage,
-#                     gocover-cobertura               `just setup-perf`
-#   mise.report.toml  java (the Allure report renderer) `just setup-report`
-#
-#   mise install                      # core only (what `just setup` runs)
-#   MISE_ENV=appsec mise install      # core + appsec
-#   MISE_ENV=appsec,perf mise install # several
-#   MISE_ENV=appsec mise exec -- gitleaks …   # how the just recipes call them
-#
-# Export MISE_ENV in your shell (or .env) to make a profile permanent. A
-# profile file needs `mise trust` like this one — `mise trust --all` trusts
-# every config file of the worktree at once.
-#
-# CI never runs `mise install`: scripts/mise-pins.sh reads every mise*.toml
-# and hands the pins to both pipelines (image tags, `go install …@vX`).
+# Core tool versions for everyday development and CI. Optional appsec, ide,
+# perf, and report profiles add tools with MISE_ENV (comma-separated). Run mise
+# install and mise trust --all as needed. CI reads pins through
+# scripts/mise-pins.sh.
 
 [tools]
 # Pinned to the latest 1.27.x patch (stdlib security fixes reach the binaries

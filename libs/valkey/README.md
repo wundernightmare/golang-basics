@@ -1,10 +1,7 @@
 # valkey
 
-Shared cache layer for golang-basics services over the first-party
-[`valkey-go`](https://github.com/valkey-io/valkey-go) client: configuration,
-readiness, per-command tracing and metrics, and the cache-aside helpers a
-service would otherwise re-implement — with the two races that usually come
-with them (stampedes and stale write-backs) closed.
+Shared Valkey cache client with configuration, health checks, tracing, metrics,
+and cache-aside helpers that prevent stampedes and stale write-backs.
 
 ## Usage
 
@@ -25,35 +22,15 @@ _ = c.Tombstone(ctx, "task:v2:"+id, 5*time.Second)
 
 ## `Aside`
 
-- **Singleflight**: concurrent misses on one key share a single load — a hot
-  key expiring is one query, not N. Each caller still honours its own
-  context while it waits; the shared load runs detached from the first
-  caller's cancellation (keeping its deadline and trace). That deadline is
-  the first caller's alone: a caller that joined and still has time when it
-  runs out loads again, once, under its own context. One key is one type: a
-  caller that joins a load of another `T` gets an error.
-- **TTL jitter** of ±10% (`resilience.Jitter`), so keys filled together do
-  not expire together.
-- **The fill is `SET NX`**: it never overwrites a value or a tombstone.
-- The cache never turns a readable value into an error: a failed lookup, a
-  corrupt entry or a failed fill is a miss or a warning; the loader's own
-  error (e.g. not found) is returned as is and nothing is cached.
-- **A corrupt entry is replaced**, not left for its TTL: an entry that does
-  not decode into `T` (the format changed, the key did not) is overwritten
-  with the loaded value by compare-and-set against the bytes that were read
-  — still never over a tombstone or a newer value.
-- **A cache that does not answer costs one `op_timeout` per call**: after a
-  failed lookup the fill is skipped. Its warnings (`lookup failed`, `cache
-  write failed`) are logged once per ten seconds each (a constant, not a
-  key), with a `suppressed` count; `cache_command_errors_total` has the rate.
-- **A panic in the loader is an error** wrapping `valkey.ErrLoadPanic` for
-  every waiter, logged with its stack. (It would otherwise be re-raised on a
-  goroutine of singleflight's, past any recover of the caller's.)
-- A caller whose context is already over gets its context's error: nothing
-  is loaded for it and nothing is logged as a cache failure.
-- **The key is logged whole** — in the warnings above, in the loader-panic
-  line and in the error texts of `Aside`. Keep secrets and personal data out
-  of keys.
+- **Singleflight:** concurrent misses share a load with the starter's deadline
+  and trace but not its cancellation. Remaining callers may retry after that
+  deadline. A key must always use one `T`.
+- **Safe fills:** `SET NX` with ±10% TTL jitter never overwrites a value or
+  tombstone. Corrupt entries are compare-and-set with loaded data.
+- **Cache failures degrade to the loader:** failed lookups skip fills and are
+  rate-limited in logs. Loader errors pass through; loader panics wrap
+  `valkey.ErrLoadPanic`.
+- **Keys are logged** and must not contain secrets or personal data.
 
 ## Invalidation that cannot be undone by a racing read
 
@@ -86,7 +63,7 @@ Both are what [`libs/tiercache`](../tiercache) is built on.
 
 | Env (`TASKS_` prefix) | YAML | Default | |
 | --- | --- | --- | --- |
-| `TASKS_VALKEY_URL` | `url` | — | `valkey://[user:pw@]host:6379[/db]` (`valkeys://`: TLS); wins over the discrete fields. Several seed addresses (`addr=`) select a cluster; `master_set=` selects Sentinel. No default address: `Config.Configured()` is false until URL or ADDR is set. The field is a `secret.String` (the URL holds the password): hand-built as `secret.New(url)`, never printed by a formatter, a logger or `/admin/config` |
+| `TASKS_VALKEY_URL` | `url` | — | `valkey://[user:pw@]host:6379[/db]` (`valkeys://`: TLS); wins over the discrete fields. Several seed addresses (`addr=`) select a cluster; `master_set=` selects Sentinel. `skip_verify` is rejected: use `ca_file` for a private CA. No default address: `Config.Configured()` is false until URL or ADDR is set. The field is a `secret.String` (the URL holds the password): hand-built as `secret.New(url)`, never printed by a formatter, a logger or `/admin/config` |
 | `TASKS_VALKEY_ADDR` / `_USERNAME` / `_PASSWORD` / `_DB` | `addr` / `username` / `password` / `db` | — / — / — / `0` | the user is an ACL user; empty is the server's default user |
 | `TASKS_VALKEY_TLS` | `tls` | `false` | connect over TLS; applies to a `valkey://` URL too |
 | `TASKS_VALKEY_CA_FILE` | `ca_file` | — | PEM bundle that verifies the server; it is the trust store (the system roots are not consulted). Needs TLS on — the flag or a TLS scheme — otherwise a config error |
@@ -133,42 +110,15 @@ After `Close` every method of `Cache` fails with an error wrapping
 
 ### Connections
 
-valkey-go does not take a connection per command. There are two kinds:
+Ordinary commands share `pipeline_conns` pipelined connections. Blocking calls,
+large pipelines, and `Dedicated` use bounded dedicated connections. The maximum
+is `pipeline_conns + pool_size`; `Dedicated` waits cannot be cancelled because
+valkey-go accepts no context there.
 
-- **Pipelined** — `pipeline_conns` connections, opened at boot and shared by
-  every ordinary command (all of `Cache`'s own, a subscription included).
-  That number is the steady footprint on the server whatever the request
-  rate: 200 concurrent callers on 2 connections stay on 2 connections.
-- **Dedicated** — one per call that cannot share: a blocking command (`BLPOP`,
-  `XREAD BLOCK`), a pipeline of 2000 commands or more, `Dedicated` /
-  `Dedicate`, all through `Cache.Client()`. `pool_size` bounds them; a caller
-  beyond it waits and gets its context's error if that ends first.
-  `Dedicated` / `Dedicate` take no context in valkey-go, so there the wait
-  has no way out but a connection given back.
-
-So one client holds at most `pipeline_conns + pool_size` connections; multiply
-by the replicas and keep it under the server's `maxclients`.
-
-`pool_size` is enforced by this package, not left to the library
-(`bounded.go`): in valkey-go ≤ 1.0.79 a caller whose context ends while it
-waits for a dedicated connection raises the pool's limit by one for good, so
-the limit dissolves under the overload it exists for — in the test, two
-connections allowed, seven opened after ten such callers. A test asserts that
-defect against the bare library, and will fail when an upgrade fixes it. Both
-workarounds of this package — this one and the retry below — are listed in
-[docs/UPSTREAM-WORKAROUNDS.md](../../docs/UPSTREAM-WORKAROUNDS.md). The
-streaming calls (`DoStream`, `DoMultiStream`) would hold connections of a
-second library pool with the same flaw until the caller drains the stream —
-something a wrapper cannot observe — so `Cache.Client()` refuses them: the
-returned stream carries `ErrStreamUnsupported`. Nothing reachable through the
-client is outside the bound.
-
-The client does not retry a command. valkey-go would retry read-only ones
-after a connection error, but in ≤ 1.0.79 that retry recycles the command
-while the failed connection's writer may still read it — a data race
-(`TestReadsUnderConnectionFaultsDoNotRace` shows it under `-race` when the
-retry is on). So a read that hits a broken connection returns its error
-once; `Aside` and `tiercache` treat that as a miss.
+This package enforces `pool_size` itself to avoid a valkey-go ≤ 1.0.79 leak.
+Streaming calls are rejected because their separate pool cannot be bounded.
+Read-only retries are disabled because the same version can recycle commands
+concurrently with an earlier connection read.
 
 `conn_write_timeout` is not `op_timeout`: the second bounds what one caller
 waits, the first how long the client keeps sending into a connection whose

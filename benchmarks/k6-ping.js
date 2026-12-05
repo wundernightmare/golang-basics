@@ -18,12 +18,10 @@ import { Counter, Rate, Trend } from "k6/metrics";
 const BASE_URL = __ENV.BASE_URL || "http://localhost:8080";
 const SCENARIO = __ENV.SCENARIO || "smoke";
 
-// ── Custom metrics ────────────────────────────────────────────────────────────
 const pongErrors = new Rate("pong_errors");
 const pongOk = new Counter("pong_ok");
 const pongLatency = new Trend("pong_latency_ms", true);
 
-// ── Profiles ──────────────────────────────────────────────────────────────────
 const PROFILES = {
   smoke: { executor: "constant-vus", vus: 50, duration: "30s" },
   load: {
@@ -71,7 +69,6 @@ export const options = {
   },
 };
 
-// ── Iteration ─────────────────────────────────────────────────────────────────
 export default function () {
   const res = http.get(`${BASE_URL}/ping?msg=k6`);
   const ok = check(res, {

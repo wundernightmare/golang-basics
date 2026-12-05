@@ -1,8 +1,7 @@
 # s3 integration suite
 
-`libs/s3` against RustFS (`libs/testx/containers.S3`). A module of its own so
-that testcontainers, the Docker client and Toxiproxy stay out of the `go.mod`
-of `libs/s3`.
+`libs/s3` against RustFS (`libs/testx/containers.S3`). This separate module
+keeps test dependencies out of `libs/s3`.
 
 It owns what only a real store can say:
 

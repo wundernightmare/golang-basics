@@ -1,18 +1,7 @@
 #!/bin/sh
-# Prints every tool pin from the mise config files as KEY=value lines — the
-# single source of truth both CI pipelines read instead of hard-coding versions.
-#
-#   GitLab:  sh scripts/mise-pins.sh | tee versions.env   (dotenv artifact)
-#   GitHub:  scripts/mise-pins.sh >> "$GITHUB_OUTPUT"      (job outputs)
-#
-# Reads the core mise.toml AND every profile file (mise.appsec.toml,
-# mise.ide.toml, mise.perf.toml, mise.report.toml — see mise.toml), because CI
-# needs tools from all of them without ever setting MISE_ENV. mise.local.toml
-# (personal, gitignored) is never read.
-#
-# POSIX sh on purpose: the GitLab `versions` job runs it in a bare alpine
-# image. Exits non-zero if any expected pin is missing, so a typo in a mise
-# file fails here instead of surfacing later as a broken `image:` tag.
+# Print all pins from mise.toml and tracked mise.*.toml profiles as KEY=value.
+# GitLab writes versions.env; GitHub appends to GITHUB_OUTPUT. Personal
+# mise.local.toml is excluded. POSIX sh; missing expected pins fail the run.
 set -eu
 
 dir="${1:-$(cd "$(dirname "$0")/.." && pwd)}"

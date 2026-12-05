@@ -1,15 +1,6 @@
-// Package api holds the tasks service's HTTP routes. Handlers stay thin: the
-// cross-cutting concerns (request ids, tracing, logging, metrics, health,
-// shutdown) live in libs/httpx, and this package only orchestrates the store
-// and the cache behind two small interfaces so the wiring is unit-testable
-// with fakes. Events are not published here: the store writes them to the
-// outbox in the same transaction as the change, and the relay publishes them
-// (internal/outbox) — the request never waits on Kafka.
-//
-// The wire types are the generated contracts (libs/contracts/tasksapi from
-// api/tsp/tasks.tsp); the handlers convert to and from the internal domain
-// model at this boundary, and the api tests validate every exchange against
-// the OpenAPI document.
+// Package api defines task HTTP routes over Store and Cache interfaces. Stores
+// write changes and events atomically; the outbox relay publishes later.
+// Generated tasksapi types define the wire format.
 package api
 
 import (

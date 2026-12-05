@@ -12,14 +12,8 @@ import (
 // local ack up to the minute a slow downstream or a broker outage costs.
 var latencyBuckets = []float64{.001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30, 60} //nolint:gochecknoglobals // read-only bucket boundaries: part of the metrics contract
 
-// The metric names are the workspace's metrics contract (docs/METRICS.md),
-// shared with nodejs-basics and the same whichever provider is linked: a
-// dashboard or an alert never has to know which client a service was built
-// with (kafka_client_info{provider} says it). No partition label anywhere,
-// and no consumer-group lag: lag is the broker's to export (Redpanda's
-// /public_metrics, kafka-exporter or Burrow for Kafka) — once per group and
-// partition, also while no member is running, instead of once per pod from
-// whatever the pod happens to own.
+// Metric names follow docs/METRICS.md and are provider-neutral. Consumer-group
+// lag comes from broker tooling, not per-pod metrics or partition labels.
 
 // sendMetrics are the producer families. A [Producer] records its sends in
 // them, a [Consumer] its dead-letter publishes; the const client label keeps
@@ -174,16 +168,10 @@ func (m *consumerMetrics) topic(t string) string {
 //	kafka_client_brokers_up{client="consumer"}
 //	kafka_client_request_errors_total{client="consumer"}
 //
-// topic is a configured topic name, or "other" for one matched by a ^regex
-// subscription. How far behind the group is comes from the broker, not from
-// here: kafka_consumer_records_total flat while the broker's group lag grows
-// means the worker is stuck, both climbing means it is under-provisioned.
-// The client gauges are exposed while the driver has something current to
-// report (see [ClientStats]): not with KAFKA_STATISTICS_INTERVAL_MS
-// negative, and not from a client that stopped reporting. The librdkafka
-// provider gets a consumer's statistics only inside a poll: the gauges stand
-// still while a batch is handled and are absent once that outlasts three
-// statistics periods (at least a minute).
+// topic is a configured name or "other" for regex matches. Broker metrics
+// report group lag. Client gauges require current [ClientStats]; librdkafka
+// refreshes consumer statistics only during polling, so they become stale while
+// a long batch is handled.
 func (c *Consumer) Collectors() []prometheus.Collector {
 	m := c.metrics
 

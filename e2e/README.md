@@ -1,11 +1,8 @@
 # e2e
 
-End-to-end tests for the golang-basics services: a Go module that spawns the
-real service binaries as child processes and drives them over HTTP. It runs
-with plain `go test` and asserts with testify; [testo](https://github.com/ozontech/testo)
-wraps each test so the suite reports to Allure natively ([Report](#report)).
-Every test file carries the `e2e` build tag, so
-`go test ./...` without the tag compiles only `doc.go` and runs nothing.
+End-to-end tests spawn real service binaries and drive them over HTTP. The
+`e2e` build tag enables them; without it only `doc.go` compiles. testo wraps
+tests for native Allure reporting ([Report](#report)).
 
 ## What it checks
 
@@ -85,11 +82,8 @@ E2E_COVER_DIR=../.cover/e2e go test -tags e2e -count=1 ./...
 
 ## Report
 
-The layers below report through JUnit XML: a name, a status, one blob of
-output. A scenario here drives two or three processes through several phases,
-and a failure needs more than that, so this suite writes Allure's own result
-files through [testo](https://github.com/ozontech/testo) and
-[testo-allure](https://github.com/ozontech/testo-allure) (`report_test.go`):
+This suite writes native Allure results through testo and testo-allure
+(`report_test.go`) to preserve scenario phases and per-process output:
 
 - every Test function is one `scenario(t, feature, func(t T) { … })` — an
   Allure test case with an epic, a feature, the `e2e` layer and, in CI, the

@@ -1,9 +1,7 @@
 # tasks
 
-The **"everything" HTTP service** of this monorepo and its worked example of a
-durable write path: a small Tasks CRUD API that wires together every shared
-infrastructure lib, so the integrations are demonstrated end-to-end rather
-than in isolation.
+A Tasks CRUD service demonstrating the shared infrastructure libraries and a
+durable write path.
 
 | Concern            | Lib                                    | What it does here                                                   |
 | ------------------ | -------------------------------------- | ------------------------------------------------------------------- |
@@ -65,10 +63,9 @@ the service degrades, it does not leave the load balancer), `/metrics`, `/versio
 
 ## The write path: transactional outbox
 
-A change and the event that describes it are committed in **one** Postgres
-transaction; a relay publishes the event afterwards. So a task is never
-created without its event, a broker outage delays events instead of losing
-them, and no request waits on Kafka.
+Each change and its event commit in one Postgres transaction; a relay publishes
+afterward. Broker outages delay rather than lose events, and requests never
+wait on Kafka.
 
 ```
 POST/PATCH/DELETE ──► BEGIN; change tasks row; INSERT INTO outbox (event, trace context); COMMIT
@@ -90,18 +87,11 @@ relay (internal/outbox) ◄────── wake / poll ───────�
 * **In order per task.** Rows go out in insertion order, a batch stops at the
   first failed publish, and only one relay (per schema) works at a time; the
   record key is the task id, so one task's events share a partition.
-* **No poison row blocks the queue.** A publish error is judged by
-  `kafka.Rejected`: an outage is never counted (no broker outage can kill an
-  event), a rejection — the record itself is the problem — counts in
-  `rejections`, lets the rest go past and is retried after
-  `TASKS_OUTBOX_REJECT_BACKOFF`, doubled per rejection up to a cap (both in
-  the configuration table below), so
-  the tries span minutes rather than the next few passes. After
-  `TASKS_OUTBOX_MAX_ATTEMPTS` (10) rejections the row is *dead*: kept with its
-  `last_error`, never sent again, counted by `outbox_dead` (alert on any). Fix
-  and re-arm it with
-  `UPDATE outbox SET rejections = 0, next_attempt_at = NULL WHERE id = …`, or
-  delete it.
+* **Rejected rows do not block the queue.** Outages stop the batch without
+  consuming attempts. `kafka.Rejected` errors schedule retries with capped
+  exponential backoff. After `TASKS_OUTBOX_MAX_ATTEMPTS`, the row remains as
+  `outbox_dead` with `last_error`. Reset `rejections` and `next_attempt_at` to
+  retry it, or delete it.
 * **Visible without a broker.** With no `TASKS_KAFKA_BROKERS` the relay
   publishes nothing, but `outbox_pending` and `outbox_oldest_age_seconds` stay
   current, so the waiting backlog shows on `/metrics`.
@@ -116,17 +106,11 @@ relay (internal/outbox) ◄────── wake / poll ───────�
 
 ## The read path: cache-aside without resurrection
 
-`GET /tasks/{id}` goes through [`internal/cache`](internal/cache) on top of
-`valkey.Aside`: a hit is served from Valkey; concurrent misses on one key
-share a single Postgres read (singleflight); the fill uses a ±10% TTL jitter
-and is a `SET NX`. PATCH and DELETE, **after their transaction commits**,
-replace the key with a short-lived tombstone (`TASKS_CACHE_TOMBSTONE_TTL`,
-5s) that reads as a miss and that fills cannot overwrite — so a GET that
-loaded the old row just before the commit cannot write it back just after
-(the classic stale-or-resurrected-entry race). Keys are versioned by the
-cached shape (`task:v2:<id>`). With Valkey down, reads fall through to
-Postgres within `VALKEY_OP_TIMEOUT` and writes still succeed (a failed
-invalidation is a warn line; the entry's TTL bounds the staleness).
+`GET /tasks/{id}` uses `valkey.Aside`: concurrent misses share one Postgres
+read and fill with `SET NX` plus ±10% TTL jitter. After a write commits, a
+short-lived tombstone prevents an older load from restoring stale data. Cache
+keys include the value format (`task:v2:<id>`). Valkey failures fall back to
+Postgres; failed invalidations leave staleness bounded by TTL.
 
 ## Configuration
 

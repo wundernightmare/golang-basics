@@ -35,14 +35,9 @@ import (
 // s3_request_errors_total.
 var ErrNotFound = errors.New("s3: object not found")
 
-// ErrBucketNotFound is in the error of any call the store answered with "no
-// such bucket", and of [Client.Ensure] and the readiness probe when the
-// bucket is not there. Unlike [ErrNotFound] it is a failure, and counted as
-// one.
-//
-// [Client.Head] is the exception: the store answers a HEAD without a body,
-// so a missing bucket cannot be told from a missing key there and is
-// [ErrNotFound].
+// ErrBucketNotFound marks a missing bucket and counts as a request failure.
+// [Client.Head] cannot distinguish it from a missing key and returns
+// [ErrNotFound] instead.
 var ErrBucketNotFound = errors.New("s3: bucket not found")
 
 // ErrTooLarge is what [Client.Get] returns for an object larger than the
@@ -128,11 +123,8 @@ type Client struct {
 	http    *http.Client
 }
 
-// New builds a client from cfg. It does no network I/O: a store that is down
-// at boot must not keep a service that can work without it from starting.
-// Call [Client.Ensure] to verify (and, with S3_AUTO_CREATE_BUCKET, create) the
-// bucket, and register [Client.ReadyCheck]. The caller owns the client and
-// must call [Client.Close].
+// New builds a client without network I/O. Call [Client.Ensure] to verify or
+// create the bucket and [Client.Close] during cleanup.
 func New(ctx context.Context, cfg Config, log *slog.Logger, opts ...Option) (*Client, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -553,21 +545,11 @@ func (c *Client) Delete(ctx context.Context, keys []string) error {
 // (docs/UPSTREAM-WORKAROUNDS.md).
 var ensureLocks sync.Map //nolint:gochecknoglobals // process-wide by purpose: it serializes clients that do not know of each other
 
-// Ensure verifies the bucket is reachable with these credentials and, when
-// S3_AUTO_CREATE_BUCKET is set, creates it if it is missing (local stacks and
-// tests; a production bucket is provisioned, with its lifecycle rules).
-//
-// Calls for the same bucket are serialized within the process: two clients
-// creating one bucket at the same moment is the one way to make a store
-// answer NoSuchBucket for a bucket that both were just told exists (seen
-// with RustFS). Across processes the race stays — one more reason the option
-// is not for production.
-//
-// On AWS (no S3_ENDPOINT) the bucket is created in S3_REGION. A name that is
-// taken by another account (BucketAlreadyExists) is an error: only the
-// answer that the bucket is already this account's counts as created.
-//
-// A bucket that is missing and not to be created is [ErrBucketNotFound].
+// Ensure verifies bucket access and optionally creates a missing bucket with
+// S3_AUTO_CREATE_BUCKET, intended only for local stacks and tests. Calls are
+// serialized per process to avoid a RustFS creation race; cross-process races
+// remain. AWS creation uses S3_REGION. Another account's ownership is an error;
+// a missing bucket without auto-creation returns [ErrBucketNotFound].
 func (c *Client) Ensure(ctx context.Context) error {
 	lock, _ := ensureLocks.LoadOrStore(c.cfg.Endpoint+"\x00"+c.cfg.Bucket, make(chan struct{}, 1))
 

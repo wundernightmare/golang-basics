@@ -1,24 +1,9 @@
 #!/usr/bin/env bash
-# schemathesis.sh — property-based API testing against a real binary.
-#
-#   scripts/schemathesis.sh ping            # dependency-free
-#   scripts/schemathesis.sh tasks           # needs the deps up: `just infra-up`
-#   scripts/schemathesis.sh ingest          # needs the deps up: `just infra-up`
-#
-# Builds the service, starts it on a scratch port, waits for /readyz on its
-# admin port, then runs Schemathesis against the service's OpenAPI document
-# (api/openapi3/<svc>.openapi.yaml): generated positive and negative requests
-# for every operation, checking that no request yields a 5xx and that every
-# response — status, content type, headers, body — matches the contract.
-# api/schemathesis.toml lists the few 4xx the contract gives a valid request.
-# This is the generative layer of the pyramid: it finds inputs no hand-written
-# test thought of. Results are JUnit XML (JUNIT_DIR, default .reports/junit —
-# schemathesis-<svc>.xml), next to every Go module's, so `just allure` and the
-# CI allure-report jobs render them together.
-#
-# Schemathesis runs from its pinned image (DOCKER_HUB for a closed network)
-# unless a `schemathesis` binary is on PATH (the GitLab job runs inside the
-# image itself).
+# Usage: scripts/schemathesis.sh <ping|tasks|ingest>
+# Builds and starts the service, then generates requests from its OpenAPI schema
+# and checks responses and unexpected 5xx. tasks and ingest require just infra-up.
+# JUnit results go to JUNIT_DIR (default .reports/junit). Uses local schemathesis
+# when available, otherwise its pinned image; DOCKER_HUB overrides the registry.
 set -euo pipefail
 
 svc="${1:?usage: schemathesis.sh <ping|tasks|ingest>}"

@@ -139,16 +139,8 @@ func securedBroker(tb testing.TB) secured {
 	})
 }
 
-// TrustStore pins what KAFKA_SSL_CA_LOCATION means, against a broker whose
-// certificate is signed by a private CA (Redpanda, SASL_SSL):
-//
-//   - with that CA's file, a record goes out and comes back;
-//   - without a file the client has the system roots, which do not know the
-//     broker: no connection;
-//   - with the file of another CA: no connection — the file is the trust
-//     store, a certificate it does not vouch for is refused.
-//
-// The password comes from a mounted file, as in a pod.
+// TrustStore verifies delivery with the private CA file and refusal with system
+// roots or a different CA. It also covers mounted SASL password files.
 func TrustStore(t *testing.T) {
 	t.Helper()
 

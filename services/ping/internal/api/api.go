@@ -1,7 +1,4 @@
-// Package api holds the ping service's HTTP routes. It is deliberately thin:
-// all cross-cutting concerns (logging, metrics, tracing, health, shutdown)
-// live in the shared libs/httpx package, so this file is only the service's
-// own surface.
+// Package api holds the ping service's HTTP routes.
 package api
 
 import (

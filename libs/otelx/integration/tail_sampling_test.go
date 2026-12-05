@@ -190,10 +190,8 @@ func stored(ctx context.Context, backend store, serviceName string) (map[string]
 // settled waits until Jaeger holds every trace in want for the service, and
 // returns everything it holds then.
 //
-// It is how the suite proves an absence without sleeping: the caller puts in
-// want a trace sent *after* the ones that must be missing — a trace the
-// collector certainly keeps. Once that one is stored, the collector has
-// decided on everything that arrived before it.
+// want must include a later trace the collector certainly keeps. Once stored,
+// all earlier traces have decisions, proving earlier absences without sleeping.
 func settled(t *testing.T, backend store, serviceName string, want []string) map[string]int {
 	t.Helper()
 

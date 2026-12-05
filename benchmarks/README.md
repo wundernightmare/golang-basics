@@ -1,12 +1,8 @@
 # benchmarks
 
-k6 load tests for the golang-basics services. The Go analogue of the Rust
-sibling repo's `benchmarks/` — same profile catalogue. `ping` is
-dependency-free; `tasks` runs against real Postgres + Valkey + Kafka
-(`just infra-up`), so its profiles are lighter and its numbers include the
-datastores. There are no cross-store invariant checks here: tasks publishes
-through a transactional outbox, and "the row and the event agree" is asserted
-by the integration and e2e layers, not under load.
+k6 load tests for the services. `ping` is dependency-free; `tasks` requires
+Postgres, Valkey, and Kafka (`just infra-up`). Cross-store invariants belong to
+integration and e2e tests, not load tests.
 
 ## Layout
 

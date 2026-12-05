@@ -1,15 +1,8 @@
 # heartbeat
 
-A minimal **background worker** — the example "worker" of this monorepo (the Go
-analogue of a Kafka-consumer crate in the Rust sibling repo, minus the broker).
-It runs a ticker loop that emits a structured log line and bumps a Prometheus
-counter on every tick, while still serving `/healthz`, `/readyz`, `/metrics`,
-`/version` and `/debug/pprof` on the admin listener from the shared
-[`libs/httpx`](../../libs/httpx) scaffolding — so a worker is as observable as
-an HTTP service. It has no API listener at all.
-
-The HTTP server and the worker loop run concurrently under one signal-driven
-context (`errgroup`); either one failing tears down the other.
+A minimal background worker that logs and counts ticks while exposing the
+shared [`libs/httpx`](../../libs/httpx) admin endpoints. It has no API listener;
+the server and worker stop together on failure.
 
 ## Endpoints (admin listener, `:9081`)
 

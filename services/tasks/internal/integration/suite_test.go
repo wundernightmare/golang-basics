@@ -153,8 +153,6 @@ func wire(t testing.TB, backends deps) *wired {
 	return &wired{base: "http://" + srv.ListenAddr(), srv: srv, db: db, store: st, relay: relay, log: buf, topic: topic, traces: traces}
 }
 
-// --- HTTP helpers ------------------------------------------------------------
-
 type response struct {
 	status int
 	header http.Header
@@ -229,8 +227,6 @@ func (w *wired) pending(t testing.TB) int64 {
 	return n
 }
 
-// --- Kafka -------------------------------------------------------------------
-
 // consumed is one record read back from the topic.
 type consumed struct {
 	key     string
@@ -238,13 +234,9 @@ type consumed struct {
 	headers map[string]string
 }
 
-// readEvents waits for the outbox to drain, then reads the service's topic
-// from the start (a fresh consumer group) until it has n records or the
-// timeout passes, and returns what it got. The wait comes first because the
-// relay's first publish is what creates the topic: a consumer that
-// subscribes before that finds no such topic and librdkafka looks again
-// only at the next metadata refresh (topic.metadata.refresh.interval.ms,
-// 5 min), so it would read nothing.
+// readEvents waits for the outbox to drain before subscribing with a fresh
+// group. Subscribing earlier can miss the auto-created topic until librdkafka's
+// next metadata refresh. It returns up to n records read before timeout.
 func (w *wired) readEvents(t testing.TB, brokers []string, n int, timeout time.Duration) []consumed {
 	t.Helper()
 	require.Eventually(t, func() bool { return w.pending(t) == 0 }, 30*time.Second, 50*time.Millisecond, "the outbox drains")

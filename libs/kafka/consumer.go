@@ -33,15 +33,9 @@ const maxDLQErrorBytes = 1024
 // otherwise log one per poll.
 const fetchWarnEvery = time.Minute
 
-// Consumer drains a consumer group with a poll / process / commit loop. It
-// is the "background worker" shape of this monorepo, fed by a broker instead
-// of a ticker. The loop — commit after handling, retries, [Permanent],
-// dead-lettering, drain — is the same whichever provider is linked (see
-// [Driver]); the provider only polls, commits and reports group changes.
-// Register [Consumer.Collectors] for throughput, retries, dead-lettering,
-// commits and rebalances (not the group's lag: README "Observability").
-//
-// A Consumer is single-use: [Consumer.Run] closes it when it returns.
+// Consumer processes and commits records with retries, dead-lettering, and
+// graceful drain independent of the linked [Driver]. Register
+// [Consumer.Collectors] for metrics. Consumers are single-use; Run closes them.
 type Consumer struct {
 	cl      ConsumerClient
 	cfg     Config
@@ -61,12 +55,9 @@ type Consumer struct {
 	lastFetchWarn atomic.Int64 // unix nanos of the last fetch-error log
 }
 
-// NewConsumer builds a consumer-group member subscribed to cfg.Topics with
-// the linked provider and verifies broker connectivity. Automatic commits
-// are off: offsets advance only past records a [Handler] has accepted or
-// that were parked on the dead-letter topic. The caller owns it and must
-// call [Consumer.Close] if it never calls [Consumer.Run]. A refused cfg is an
-// error wrapping [ErrConfig].
+// NewConsumer validates cfg, subscribes to cfg.Topics, and verifies brokers.
+// Offsets advance only after handling or dead-lettering. Call [Consumer.Close]
+// when not using [Consumer.Run]. Config errors wrap [ErrConfig].
 func NewConsumer(ctx context.Context, cfg Config, log *slog.Logger, opts ...Option) (*Consumer, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -124,33 +115,18 @@ func NewConsumer(ctx context.Context, cfg Config, log *slog.Logger, opts ...Opti
 	return consumer, nil
 }
 
-// Run polls and dispatches records to handler until ctx is cancelled (a clean
-// shutdown, returning nil) or a record can be neither handled nor parked
-// (returning that error). It closes the consumer before returning, and
-// returns nil when [Consumer.Close] is called while it runs. A nil handler is
-// an error, returned before anything is polled.
+// Run dispatches records until cancellation, Close, or an unrecoverable record
+// error. It closes the consumer before returning; cancellation and Close return
+// nil. A nil handler is rejected before polling.
 //
-// Per record: the handler runs with a per-attempt deadline
-// (HandlerTimeout); an error is retried MaxRetries times with jittered
-// exponential backoff unless it is [Permanent]. A record that still fails is
-// published to the dead-letter topic with dlq_* headers and committed, so
-// one poison record costs its retries and nothing else. With the DLQ
-// disabled ("none") it is not committed and Run returns the error instead:
-// the process stops and the record is redelivered on restart — the "poison
-// must be visible" mode, for streams where skipping is never acceptable.
+// Handler attempts use HandlerTimeout and retry with backoff unless [Permanent].
+// Exhausted records go to the DLQ with dlq_* headers before commit. With the DLQ
+// disabled, Run returns the error without committing.
 //
-// Batches: up to MaxPollRecords records are processed in partition order,
-// then everything processed is committed in one request (offset + 1 per
-// partition), then the group may rebalance. On shutdown the in-flight batch
-// gets DrainTimeout to finish; what finished is committed (with a context
-// detached from ctx), what did not is redelivered to the next owner.
-// Delivery is at-least-once: a handler must tolerate seeing a record twice
-// (see services/consumer's dedupe for the pattern).
-//
-// Retries happen inside the loop, so one record's retries plus the rest of
-// its batch must fit in KAFKA_CONSUMER_MAX_POLL_INTERVAL_MS, or the member
-// is considered stuck and its partitions move (the records are then
-// redelivered to the new owner).
+// Batches preserve partition order and commit completed offsets together.
+// Shutdown allows DrainTimeout, then leaves unfinished records for redelivery.
+// Delivery is at least once. Retries and processing must fit within
+// KAFKA_CONSUMER_MAX_POLL_INTERVAL_MS to avoid rebalance.
 func (c *Consumer) Run(ctx context.Context, handler Handler) error {
 	if !c.running.CompareAndSwap(false, true) {
 		return errors.New("kafka: Consumer.Run called twice")
@@ -492,13 +468,9 @@ func (c *Consumer) commitPending(ctx context.Context) {
 	c.commitLocked(ctx, nil)
 }
 
-// commitLocked commits the pending offsets of the given partitions (all of
-// them when only is nil) and forgets the ones committed. The committed
-// position is the next offset to read: last processed + 1. Only partitions
-// this member owns are committed: an offset left over for one that moved
-// (a record finished after its revoke) is dropped — committing it would
-// rewind the new owner's position, which the broker accepts. c.mu must be
-// held.
+// commitLocked commits next offsets for owned partitions and forgets them.
+// Offsets for revoked or lost partitions are discarded to avoid rewinding their
+// new owner. c.mu must be held.
 func (c *Consumer) commitLocked(ctx context.Context, only []TopicPartition) {
 	var offsets []Offset
 
@@ -554,13 +526,8 @@ func (c *Consumer) onAssigned(ctx context.Context, parts []TopicPartition) {
 	}
 }
 
-// onRevoked commits what was processed on the revoked partitions before they
-// move (normally nothing: the loop commits before it allows a rebalance; it
-// matters when that commit failed, and on Close), then stops owning them.
-// Their offsets are forgotten whether or not that commit went through: this
-// is the last chance to commit them, and a later commit of a partition now
-// read by another member would move its position back. Records the failed
-// commit did not cover are redelivered to the new owner (at-least-once).
+// onRevoked makes a final commit for revoked partitions, then forgets their
+// offsets to prevent rewinding the new owner. Uncovered records are redelivered.
 func (c *Consumer) onRevoked(ctx context.Context, parts []TopicPartition) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

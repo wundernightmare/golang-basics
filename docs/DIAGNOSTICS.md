@@ -1,12 +1,7 @@
 # Post-mortem diagnostics
 
-What is left of a pod after it died, and where to find it.
-
-`/debug/pprof` on the admin port answers while the process lives and somebody
-is looking. A pod that crashed or was OOM-killed at night gives neither, so
-`libs/httpx` takes the evidence at the moment it exists and ships it to
-object storage. It is built into `Server.Run`; a service turns it on by
-installing a sink:
+`libs/httpx` captures crash reports and memory-pressure evidence and ships it
+to object storage. Enable it in `Server.Run` by installing a sink:
 
 ```go
 store, _ := s3.New(ctx, cfg.S3, logger)   // libs/s3
@@ -66,17 +61,11 @@ frequent, so it is current.
 go tool trace 20261114T101500.000Z-flight.trace
 ```
 
-A profile says where the CPU went on average. The execution trace says what
-happened in one window of time: the goroutine of the slow request, what it
-was blocked on and for how long, whether a GC cycle or a scheduler delay sat
-in the middle of it. The recorder keeps that window in memory all the time
-(`runtime/trace.FlightRecorder`) and writes it out only on an anomaly, so
-the evidence exists for the request that was slow, not for one somebody tried
-to reproduce later.
-
-It is off by default: the runtime traces continuously while it is on — a per
-cent or two of CPU and up to `DIAG_FLIGHT_MAX_BYTES` of memory. The runtime
-allows one flight recorder per process.
+Execution traces show blocking, scheduling, and GC during the anomaly window,
+not just average CPU use. `runtime/trace.FlightRecorder` keeps that window in
+memory and writes it only on an anomaly. Continuous tracing costs CPU and up to
+`DIAG_FLIGHT_MAX_BYTES` of memory, so it is off by default and limited to one
+recorder per process.
 
 ## Reading a crash report
 

@@ -1,17 +1,8 @@
 #!/usr/bin/env bash
-# gen-certs.sh — a private CA and the certificates the SASL_SSL example runs on.
-#
-#   examples/kafka-sasl-ssl/gen-certs.sh     # → examples/kafka-sasl-ssl/certs/ (gitignored)
-#
-# ca.crt      the CA clients trust: KAFKA_SSL_CA_LOCATION (a file, mounted from a Secret)
-# broker.*    the broker's certificate, SAN localhost + redpanda (the compose service)
-# client.*    a client certificate, for brokers that also require mTLS
-# app.password the app user's password as a file — how a mounted Secret
-#             hands it over (KAFKA_SASL_PASSWORD_FILE)
-#
-# Re-running keeps the CA and re-issues the leaf certificates. A real cluster
-# gets its certificates from the platform's CA (cert-manager, Vault, …); only
-# ca.crt — or nothing, for a publicly trusted CA — reaches the app.
+# Generates a private CA, broker and client certificates, and app.password in
+# the gitignored certs directory. Broker SANs are localhost and redpanda.
+# Re-running preserves the CA and reissues leaves. Production should use its
+# platform CA and provide only the required trust bundle to applications.
 set -euo pipefail
 
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/certs"

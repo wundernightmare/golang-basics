@@ -5,15 +5,9 @@ import (
 	"time"
 )
 
-// RetryBudget bounds retries to minRetries + ratio × requests over a sliding
-// window, so an outage of the dependency cannot multiply the traffic sent to
-// it by the attempt count. A nil budget allows every retry.
-//
-// A retry is granted while the retries already in the window are below that
-// bound — not while one more would still fit — so the bound is in effect
-// rounded up: with a ratio above 0, one request in the window is enough for
-// one retry, and a caller that sends a single request per window can retry
-// every one of them.
+// RetryBudget allows retries below minRetries + ratio × requests in a sliding
+// window. Testing the existing count rounds the effective limit up: one request
+// permits one retry when ratio is positive. A nil budget allows every retry.
 type RetryBudget struct {
 	mu sync.Mutex
 	w  window // a = requests, b = retries

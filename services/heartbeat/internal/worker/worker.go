@@ -1,8 +1,4 @@
-// Package worker implements the heartbeat loop: a ticker that emits a
-// structured log line and bumps a Prometheus counter on every tick. It is the
-// "background worker" shape of this monorepo (the analogue of a Kafka-consumer
-// crate in the Rust sibling repo, minus the broker), and it still reuses the
-// shared libs/httpx admin listener for its health / metrics / pprof surface.
+// Package worker logs and counts heartbeat ticks.
 package worker
 
 import (

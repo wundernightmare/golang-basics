@@ -1,9 +1,5 @@
-// Package config loads the ingest service's settings from an optional YAML
-// file overlaid with INGEST_-prefixed environment variables (see
-// [httpx.LoadYAML]: env > YAML > default). It embeds the shared libs' own
-// Config structs rather than copying their fields, so every knob a lib offers
-// is configurable here under the key the lib documents. Every timeout, batch
-// size and limit of the write path is a key — nothing is a constant in code.
+// Package config loads ingest settings from optional YAML and INGEST_
+// environment variables through httpx.LoadYAML.
 package config
 
 import (
@@ -36,11 +32,8 @@ const (
 // api/tsp/ingest.tsp: MAX_BATCH_EVENTS may lower it, never raise it.
 const ContractMaxBatchEvents = 1000
 
-// Config is the ingest service configuration.
-//
-// S3 is required in both modes (INGEST_S3_BUCKET). Kafka is optional and on
-// when INGEST_KAFKA_BROKERS is set: without it every batch is answered by the
-// archive — the footprint for bringing ingestion back before the brokers.
+// Config is ingest service configuration. S3 is required; Kafka is enabled by
+// INGEST_KAFKA_BROKERS, and without it the archive acknowledges every batch.
 //
 //	mode: ingest                 # or compact
 //	http_addr: ":8084"           # httpx.Config, inline at the top level
@@ -221,10 +214,8 @@ func LoadFrom(yamlPath string, environ map[string]string) (Config, error) {
 // KafkaEnabled reports whether events are published: brokers are set.
 func (c Config) KafkaEnabled() bool { return len(c.Kafka.Brokers) > 0 }
 
-// Validate checks the whole config: the HTTP server's rules, the libs', and
-// the relations between this service's keys that would otherwise fail at
-// three in the morning — an event the body limit cannot carry, a request
-// deadline shorter than the wait it is supposed to cover.
+// Validate checks library settings and service constraints, including body
+// limits against event sizes and request deadlines against sink latency.
 func (c *Config) Validate() error {
 	def, err := Defaults()
 	if err != nil {

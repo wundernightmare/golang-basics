@@ -15,16 +15,9 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// Producer publishes records synchronously: [Producer.Send] returns once
-// every in-sync replica acknowledged the record (acks=all, idempotent: a
-// retried send never duplicates or reorders a record within a partition).
-// It is safe for concurrent use — concurrent sends share batches
-// (KAFKA_PRODUCER_LINGER_MS) and their compression; construct one with
-// [NewProducer] and share it.
-//
-// Each Send is a producer span and the W3C trace context travels in the
-// record headers, so the consumer on the other side continues the same
-// trace. Register [Producer.Collectors] for metrics.
+// Producer sends concurrently with acknowledgements from every in-sync replica
+// and idempotent partition ordering. Sends propagate W3C trace context.
+// Construct with [NewProducer] and register [Producer.Collectors] for metrics.
 type Producer struct {
 	cl      ProducerClient
 	cfg     Config
@@ -83,20 +76,11 @@ func pingBrokers(ctx context.Context, client ProducerClient, timeout time.Durati
 	return client.Ping(ctx)
 }
 
-// Send publishes msg and blocks until the brokers acknowledge it or
-// KAFKA_PUBLISH_TIMEOUT passes (or ctx ends first). An empty msg.Topic falls
-// back to the configured default Topic; msg.Key may be nil and determines
-// the partition (records with the same key keep their relative order).
-// Every error is a *[SendError] (see [Rejected]). A ctx that is already over
-// sends nothing; one that ends while Send waits leaves the record with the
-// client, which may still deliver it — a retry of that Send can then
-// duplicate it, as at-least-once allows. After [Producer.Close] the error
-// wraps [ErrClientClosed].
-//
-// Trace context: when msg.Headers carry a traceparent (an outbox relay
-// replaying the context stored with the event), the publish span continues
-// that trace; otherwise it is a child of the span in ctx. Either way the
-// record leaves with a traceparent for the consumer.
+// Send waits for broker acknowledgement, KAFKA_PUBLISH_TIMEOUT, or ctx. Empty
+// topics use Config.Topic; keys determine ordered partitions. Errors are
+// *[SendError]. Cancellation during sending may still deliver the record, so
+// retries can duplicate it. After Close, errors wrap [ErrClientClosed].
+// An existing traceparent header supplies the parent; otherwise ctx does.
 func (p *Producer) Send(ctx context.Context, msg Message) error {
 	if msg.Topic == "" {
 		msg.Topic = p.cfg.Topic
@@ -122,11 +106,8 @@ func (p *Producer) Send(ctx context.Context, msg Message) error {
 	return nil
 }
 
-// send is the traced, bounded send both the [Producer] and the consumer's
-// dead-letter publishing use. The wait is bounded by budget plus a second
-// of slack: the client itself fails the record at the budget. A ctx that is
-// already over fails here, before the client is handed a record its caller
-// has given up on.
+// send traces and bounds producer and DLQ sends by budget plus one second of
+// slack. An already-ended context prevents submission.
 func send(ctx context.Context, tel telemetry, client ProducerClient, budget time.Duration, msg Message) error {
 	msg.Headers = append([]Header(nil), msg.Headers...) // the caller's slice is not ours to grow
 

@@ -1,22 +1,8 @@
 #!/usr/bin/env bash
-# test-integration.sh — the Docker-backed suites, several modules at a time.
-#
-#   scripts/test-integration.sh [go test flags…]
-#   JOBS=8 scripts/test-integration.sh -run TestChaos
-#
-# Every module that requires libs/testx/containers (scripts/touched-modules.sh
-# --integration) runs `go test -race -shuffle=on ./...` with the flags given.
-# A module starts its own containers on random ports and isolates by name, so
-# modules do not meet: JOBS of them run at once (default 4 — on a 32-core
-# machine the whole layer took 76s at 4 and 52s at 8, against 7 minutes one
-# after another). Each module's output is printed whole when it finishes, and
-# the script exits 1 naming every module that failed.
-#
-# The tests run under gotestsum (mise.toml) for its summary: `go test` without
-# -v says `ok` for a package whose every test skipped, and a fixture that
-# skips — no container runtime, -short — would read as a green run. Each
-# module lists its skipped tests with the reason, and the last lines count
-# them per module.
+# Usage: [JOBS=4] scripts/test-integration.sh [go test flags…]
+# Runs Docker-backed modules concurrently with go test -race -shuffle=on.
+# Modules isolate containers and names; output is grouped per module and every
+# failure is reported. gotestsum exposes skips that plain go test may hide.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

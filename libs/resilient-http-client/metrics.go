@@ -17,10 +17,7 @@ import (
 //	http_client_bulkhead_in_flight{target}
 //	http_client_bulkhead_rejected_total{target}
 //
-// outcome is 2xx, 3xx, 4xx, 5xx, timeout, connection, redirect,
-// circuit_open, rate_limited, bulkhead_full, shutdown, canceled or invalid;
-// method is a standard method or _OTHER. The names are the workspace's
-// metrics contract (docs/METRICS.md), shared with nodejs-basics.
+// outcome and method use bounded values defined in docs/METRICS.md.
 type metrics struct {
 	requests        *prometheus.CounterVec
 	duration        *prometheus.HistogramVec

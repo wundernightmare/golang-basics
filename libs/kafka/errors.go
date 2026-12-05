@@ -6,30 +6,10 @@ import (
 	"fmt"
 )
 
-// What [Producer.Send] can fail with — one registry, so callers branch on
-// a kind and a retryable flag instead of librdkafka codes. Every error
-// Send returns is a *[SendError]:
-//
-//	if err := p.Send(ctx, msg); err != nil {
-//		if kafka.Rejected(err) {
-//			// the record itself is wrong — fix it or park it, retrying won't help
-//		} else {
-//			// keep the event and send it again later (the outbox does this)
-//		}
-//	}
-//
-// Before an error reaches the caller, two layers already retried: the
-// client retries broker-side failures (leader moves, timeouts, lost
-// connections) until KAFKA_PUBLISH_TIMEOUT — an "unavailable" means that
-// budget is spent; and Send waits out a full local queue ("queue_full")
-// within the same budget.
-//
-// Only "rejected" is not retryable: everything else is the broker, the
-// network or the deployment, and an event kept for later is never lost.
-// The kinds are also the result label of kafka_producer_records_total, and
-// the same as nodejs-basics' KAFKA_SEND_ERRORS. Each driver maps its client's
-// error codes onto them: README "Errors" is the table of record for which
-// code is which kind.
+// [Producer.Send] returns *[SendError] with a stable kind and retryable flag.
+// Client retries and local queue waits share KAFKA_PUBLISH_TIMEOUT. Only
+// rejected records are not retryable. Kinds label kafka_producer_records_total;
+// README "Errors" defines the provider error mappings.
 const (
 	// KindQueueFull: the local send queue is full (KAFKA_PRODUCER_QUEUE_MAX_*):
 	// the broker is slower than the app.
@@ -79,13 +59,8 @@ func NewSendError(kind string, code int, err error) *SendError {
 	return &SendError{Kind: kind, Retryable: kind != KindRejected, Code: code, Err: err}
 }
 
-// Rejected reports whether a [Producer.Send] error is the record's own
-// fault: the broker (or the client, before sending) refused this record and
-// will refuse it again — too large or malformed. Retrying it is pointless;
-// an outbox counts it towards giving up on the row. Everything else —
-// timeouts, a broker that is down, a topic not provisioned yet, a credential
-// problem — is an outage of the path, not of the record: it fails every
-// record alike and passes once fixed, so it is retried as is.
+// Rejected reports whether err is a nonretryable defect of the record itself,
+// such as malformed or oversized data. Delivery-path failures remain retryable.
 func Rejected(err error) bool {
 	var se *SendError
 	return errors.As(err, &se) && !se.Retryable

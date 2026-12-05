@@ -1,31 +1,9 @@
-# The application stack — ping, heartbeat, tasks and consumer from the one
-# image recipe (docker/service.Dockerfile), wired to the backing services of
-# docker/deps.yml. The in-container counterpart to running the binaries on
-# the host: it proves the production images start, get ready and talk to real
-# Postgres, Valkey and Kafka over a shared network.
-#
-# Usage (from the master worktree root):
-#   just stack-up      # deps up --wait, then build + run these images, --wait
-#   just stack-down    # tear everything (app + deps + volumes) down
-#
-# Build arguments come from the environment — `just stack-up` exports them:
-#   GO_VERSION   required, the mise.toml pin (scripts/mise-pins.sh)
-#   VERSION / GIT_SHA / BUILD_TIME   stamped into /version and build_info
-#   DOCKER_HUB / GCR / GOPROXY / …   closed-network knobs (.env.example);
-#                unset ones are simply not passed
-#
-# Readiness: the images are distroless (no shell, no curl), so they carry no
-# HEALTHCHECK. The `ready` probe container below polls every service's
-# /readyz on its admin port and is healthy only when all of them are, which
-# is what `docker compose up --wait` blocks on.
-#
-# Every published port binds 127.0.0.1 only. The admin listeners bind 0.0.0.0
-# inside the container (other containers scrape them), which httpx refuses
-# without a token unless *_ADMIN_INSECURE=true — fine here, never in prod
-# (set *_ADMIN_TOKEN there).
-#
-# Containers reach the broker at redpanda:29092 (the INTERNAL listener), and
-# Postgres/Valkey by their compose service names — see docker/deps.yml.
+# Application images wired to docker/deps.yml. Use just stack-up and just
+# stack-down. just stack-up supplies tool pins, build metadata, and optional
+# closed-network settings. The ready container polls every admin /readyz because
+# distroless images cannot run health-check commands. Published ports use
+# loopback. ADMIN_INSECURE is only for this local stack; production needs tokens.
+# Containers use redpanda:29092 and dependency service names.
 
 name: golang-basics-stack
 

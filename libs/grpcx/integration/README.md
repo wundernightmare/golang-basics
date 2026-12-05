@@ -1,9 +1,7 @@
 # grpcx / integration
 
-`grpcx` against a real gRPC server, over cleartext and TLS, through a network
-that fails on purpose. A Go module of its own, inside `grpcx`'s folder:
-testcontainers, the Docker client, Toxiproxy and the OTLP stubs are this
-module's dependencies and never appear in `grpcx`'s `go.mod`.
+Integration tests for `grpcx` against real gRPC servers, TLS, and network
+faults. This separate module keeps test dependencies out of `grpcx`.
 
 ```sh
 just mod libs/grpcx/integration test   # from the repo root; needs Docker

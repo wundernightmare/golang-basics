@@ -1,9 +1,5 @@
-// Package config loads the tasks service's settings from an optional YAML
-// file overlaid with TASKS_-prefixed environment variables (see
-// [httpx.LoadYAML]: env > YAML > default). It embeds the shared libs' own
-// Config structs rather than copying their fields, so every tuning knob a lib
-// offers — pool sizes, session timeouts, TLS, sampling — is configurable here
-// under the key the lib documents, with the lib's default.
+// Package config loads tasks settings from optional YAML and TASKS_ environment
+// variables through httpx.LoadYAML.
 package config
 
 import (
@@ -22,20 +18,12 @@ import (
 // EnvPrefix is the prefix of every environment key.
 const EnvPrefix = "TASKS_"
 
-// Config is the tasks service configuration.
+// Config is the tasks service configuration. Postgres is required. Valkey and
+// Kafka are enabled by their addresses; settings without an address are errors.
+// Without Valkey reads use Postgres; without Kafka events remain in the outbox.
 //
-// Postgres is required. Valkey and Kafka are optional and switched on by
-// their address alone — TASKS_VALKEY_URL (or TASKS_VALKEY_ADDR) and
-// TASKS_KAFKA_BROKERS, which have no default. Without Valkey every read goes
-// to Postgres; without Kafka the outbox keeps the events until a release with
-// brokers relays them. A Valkey or Kafka key set while its address is not is
-// a config error, never a silently ignored setting.
-//
-// The lib sections are embedded without an envPrefix: their keys already
-// carry a namespace (DATABASE_URL / DB_*, VALKEY_*, KAFKA_*, OTEL_*), so the
-// environment keys are the ones each lib documents under TASKS_ —
-// TASKS_DATABASE_URL, TASKS_DB_STATEMENT_TIMEOUT, TASKS_VALKEY_URL,
-// TASKS_KAFKA_BROKERS, TASKS_OTEL_ENABLED… In YAML they are sections:
+// Library sections inherit their documented TASKS_ environment keys and use
+// these YAML sections:
 //
 //	http_addr: ":8082"          # httpx.Config, inline at the top level
 //	postgres: {url: …}          # pgx.Config
@@ -121,9 +109,7 @@ func Defaults() (Config, error) {
 // the result.
 func Load(yamlPath string) (Config, error) { return LoadFrom(yamlPath, nil) }
 
-// LoadFrom is [Load] reading environ instead of the process environment
-// (nil means the process environment). Tests pass a map, so they need no
-// t.Setenv and can run in parallel.
+// LoadFrom is [Load] with an explicit environment; nil uses the process environment.
 func LoadFrom(yamlPath string, environ map[string]string) (Config, error) {
 	cfg := preset()
 	if err := httpx.LoadYAMLFrom(yamlPath, EnvPrefix, environ, &cfg); err != nil {

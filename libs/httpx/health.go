@@ -44,27 +44,13 @@ const (
 	defaultHealthTimeout  = 3 * time.Second
 )
 
-// Health tracks liveness and readiness. Liveness ("am I running?") is a flat
-// 200 once the process is up. Readiness ("can I serve traffic?") combines an
-// explicit gate the server flips during startup and shutdown with the
-// registered checks.
+// Health reports liveness and readiness. Liveness is always healthy once up;
+// readiness combines the server's startup/shutdown gate with registered checks.
 //
-// Checks are not run by the probe. [Health.Run] evaluates them all in the
-// background every interval (each bounded by timeout, in parallel), and
-// /readyz answers from the cached results — so a probe returns in
-// microseconds, a hundred pods probing every few seconds do not turn into a
-// hundred pings per second on the database, and a slow dependency cannot
-// make the probe itself time out. Results older than two intervals plus the
-// check timeout (the loop is not running, or is stuck; the reason for the
-// formula is on snapshot) are refreshed inline, serialised so concurrent
-// probes trigger a single refresh, and detached from the probe's own
-// context so a kubelet giving up early cannot poison the cache with its
-// cancellation.
-//
-// Every result is exported as health_check_up{check,critical} (1 healthy,
-// 0 failing) and its latency as health_check_duration_seconds{check}, so
-// "which dependency is down, and was it slow first" is a metric, not a log
-// grep.
+// [Health.Run] evaluates checks concurrently in the background; probes read
+// cached results. Stale results trigger one serialized inline refresh detached
+// from probe cancellation. Results and latency are exported as health_check_up
+// and health_check_duration_seconds.
 type Health struct {
 	mu      sync.RWMutex
 	checks  map[string]*check
@@ -218,18 +204,9 @@ func (h *Health) refresh(ctx context.Context) {
 	h.mu.Unlock()
 }
 
-// runCheck runs the check under timeout and does not wait longer than that: a
-// check that ignores its context (a client library blocking on a frozen
-// broker until its own, longer, deadline) is recorded as timed out and left
-// to finish in the background, where it clears the running flag when it
-// finally returns. Otherwise one such check would stall the whole refresh
-// loop and every probe with it — found by the chaos suite, where a frozen
-// Kafka turned readiness degradation into a 15-second wait.
-//
-// cancel runs here, not in the check goroutine: cancelled there, cctx.Done()
-// closes right after a fast check returns, so the select below sees both
-// cases ready, picks one at random and reports half of the instant results as
-// timed out (TestReadyz_CriticalFailureIsNotReady_OptionalIsDegraded).
+// runCheck reports timeout without waiting for checks that ignore cancellation;
+// they finish in the background and clear running. cancel belongs to the caller:
+// cancelling in the check goroutine would make fast results race the timeout.
 func runCheck(ctx context.Context, chk *check, timeout time.Duration) (result, time.Duration) {
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -270,13 +247,9 @@ func boolString(b bool) string {
 	return "false"
 }
 
-// snapshot returns the cached results, refreshing inline first when any check
-// has no result or one older than two intervals plus the check timeout — a
-// slow dependency makes every background pass last the full timeout, and
-// that must not turn every probe into an inline (slow) refresh. Found by the
-// chaos suite: with Postgres answering in 3s the probe took 2s instead of
-// microseconds. The inline refresh runs detached from the probe's context:
-// its deadline belongs to the probe, not to the cache.
+// snapshot returns cached results after one inline refresh when any result is
+// absent or older than two intervals plus the check timeout. The refresh is
+// detached from probe cancellation so an early client cannot cancel shared work.
 func (h *Health) snapshot(ctx context.Context) (map[string]result, map[string]bool) {
 	if h.stale() {
 		h.refreshMu.Lock()

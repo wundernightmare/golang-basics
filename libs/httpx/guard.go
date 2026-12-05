@@ -12,22 +12,10 @@ import (
 // that panicked.
 var ErrPanic = errors.New("panic")
 
-// Guard wraps a background task — a worker loop, a relay, a consumer — so
-// that a panic in it does not take the process down mid-flight with nothing
-// but a stack on stderr. The panic is recovered, logged at error level with
-// its stack, counted in background_panics_total{task}, and returned as an
-// error wrapping [ErrPanic]:
-//
-//	g, ctx := errgroup.WithContext(ctx)
-//	g.Go(srv.Guard("outbox-relay", ctx, relay.Run))
-//	g.Go(func() error { return srv.Run(ctx) })
-//
-// The error is the point: the errgroup cancels the others, the server drains
-// its requests, deferred cleanup runs and the process exits non-zero, to be
-// restarted by its supervisor — an orderly stop instead of a crash. A task
-// must not be resumed after a panic: its state is whatever the panic left.
-//
-// name is a metric label: a constant per call site, never derived from input.
+// Guard recovers a background-task panic, logs its stack, increments
+// background_panics_total{task}, and returns an error wrapping [ErrPanic].
+// Coordinate that error through errgroup to drain and stop the process. Never
+// resume a panicked task. name must be a constant metric label.
 func (s *Server) Guard(name string, ctx context.Context, task func(context.Context) error) func() error {
 	return func() (err error) {
 		defer func() {

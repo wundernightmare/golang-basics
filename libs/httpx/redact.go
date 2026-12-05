@@ -74,32 +74,14 @@ func isHex(s string) bool {
 	return true
 }
 
-// Redact returns a copy of v suitable for showing to an operator — what
-// GET /admin/config serves. It walks structs, pointers, slices and maps and:
+// Redact returns an operator-safe copy of v for GET /admin/config.
 //
-//   - replaces the value of any struct field or map entry whose name looks
-//     like a secret — it contains password, secret, token, api key, private
-//     key, credential, dsn, auth, cert, keystore or passphrase; the pattern
-//     is secretFieldName, and a field is matched by its Go name and by the
-//     name it is shown under — or whose field carries `secret:"true"`, with
-//     "[redacted]" (an empty value stays empty, so "unset" remains visible);
-//     `secret:"false"` opts a field out. Such a value is replaced whole: a
-//     field named DSN shows "[redacted]", not a DSN with its password masked;
-//   - does the same for a value that is a secret by type (libs/secret's
-//     String), wherever it sits and whatever its tags say;
-//   - rewrites, in any other string, the userinfo password of every URL in
-//     it (postgres://app:s3cret@host → postgres://app:xxxxx@host), the
-//     secret-looking query and fragment parameters of those URLs
-//     (?sslpassword=, ?token=, ?X-Amz-Signature=, ?sig=, ?key=, ?code=), and the password pair of a libpq keyword DSN
-//     ("host=db password=x");
-//   - renders time.Duration as its string ("10s"), not nanoseconds, and a
-//     struct with a text form of its own (url.URL, an encoding.TextMarshaler
-//     such as netip.Addr) as that text, under the rules for strings;
-//   - names struct fields by their yaml tag, then json tag, then Go name, so
-//     the output reads like the config file the operator wrote.
-//
-// Unexported fields are skipped. Anything else is returned as is for
-// encoding/json to render.
+// Secret-looking field and map names, `secret:"true"` fields, and secret.String
+// values become "[redacted]"; empty values stay empty and `secret:"false"`
+// opts out. Matching uses Go and serialized names. URL credentials and secret
+// parameters, plus libpq password values, are masked inside other strings.
+// Durations and text-marshaled structs use their text forms. Field names prefer
+// yaml, then json, then Go. Unexported fields are skipped.
 func Redact(v any) any {
 	if v == nil {
 		return nil

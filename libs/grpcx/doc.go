@@ -1,6 +1,5 @@
-// Package grpcx builds outbound gRPC connections with a resilience policy per
-// logical target (a dependency). It is wiring, not a client of its own: the
-// policy that grpc-go already implements is configured, not re-implemented.
+// Package grpcx configures outbound gRPC connections with per-target
+// resilience policies.
 //
 //	cfg, err := grpcx.ParseYAML(yamlBytes)
 //	c, err := grpcx.New(cfg, grpcx.WithLogger(log), grpcx.WithRegisterer(reg))
@@ -11,26 +10,14 @@
 //	resp, err := invoices.Get(ctx, req)
 //	if errors.Is(err, grpcx.ErrCircuitOpen) { /* the dependency is down; fail fast */ }
 //
-// # What grpc-go does (configured through the service config)
+// The service config controls grpc-go retries, throttling, load balancing,
+// keepalive, and TLS. This package adds circuit breaking, default deadlines,
+// Prometheus metrics, and otelgrpc tracing.
 //
-// Retries with jittered exponential backoff for the listed status codes (and
-// the server's pushback), retry throttling, load balancing, keepalive pings,
-// TLS.
+// # Failures
 //
-// # What this package adds
-//
-// A circuit breaker per target (libs/resilience — the one the HTTP client
-// uses), the default deadline of a call, Prometheus metrics under the
-// workspace's metrics contract, and otelgrpc tracing with an explicit
-// provider.
-//
-// # What counts as a failure
-//
-// The breaker counts Unavailable, DeadlineExceeded, Internal, Unknown and
-// DataLoss — the caller's own deadline included, so a deadline shorter than
-// the target's timeout cannot hide an outage. Every other status means the
-// dependency answered (NotFound, InvalidArgument, ResourceExhausted, …), and
-// the caller cancelling says nothing — and neither does a call an interceptor
-// of the caller's refused with [LocalRejection]. It sees a call once, after
-// gRPC's own retries; a stream when it ends.
+// The breaker counts Unavailable, DeadlineExceeded, Internal, Unknown, and
+// DataLoss, including caller deadlines. Other statuses, cancellation, and
+// [LocalRejection] do not count. Calls are observed after gRPC retries; streams
+// are observed when they end.
 package grpcx

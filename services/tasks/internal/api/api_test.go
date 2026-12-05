@@ -24,8 +24,6 @@ import (
 	"github.com/wundernightmare/golang-basics/services/tasks/internal/domain"
 )
 
-// --- harness -----------------------------------------------------------------
-
 type harness struct {
 	ts        *httptest.Server
 	store     *fakeStore
@@ -138,7 +136,6 @@ func (h *harness) create(t testing.TB, title string) tasksapi.Task {
 	return task
 }
 
-// --- create ------------------------------------------------------------------
 //
 // Not here: every "malformed input → 4xx in the right shape" case the schema
 // already states; Schemathesis generates those (`just schemathesis tasks`).
@@ -232,8 +229,6 @@ func TestCreate_InvalidIdempotencyKey(t *testing.T) {
 	assert.Empty(t, h.store.snapshot())
 }
 
-// --- get ---------------------------------------------------------------------
-
 func TestGet_ServesFromCacheWithoutTouchingTheStore(t *testing.T) {
 	t.Parallel()
 
@@ -273,8 +268,6 @@ func TestGet_UnknownIsA404ProblemWithACode(t *testing.T) {
 	assert.Equal(t, "/tasks/nope", p["instance"])
 	assert.NotEmpty(t, p["request_id"])
 }
-
-// --- list --------------------------------------------------------------------
 
 func TestList_KeysetPagesChainAndEnd(t *testing.T) {
 	t.Parallel()
@@ -344,8 +337,6 @@ func TestList_RejectsBadLimitsAndForeignCursors(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, r.status)
 	assert.Equal(t, "repeated_parameter", r.problem(t)["code"])
 }
-
-// --- update ------------------------------------------------------------------
 
 func TestUpdate_ChangesBumpsTheVersionAndInvalidates(t *testing.T) {
 	t.Parallel()
@@ -430,8 +421,6 @@ func TestUpdate_UnknownIs404(t *testing.T) {
 	assert.Empty(t, h.cache.invalidated)
 }
 
-// --- delete ------------------------------------------------------------------
-
 func TestDelete_RemovesAndInvalidates(t *testing.T) {
 	t.Parallel()
 
@@ -468,8 +457,6 @@ func TestDelete_CacheInvalidationFailureIsAWarning(t *testing.T) {
 	require.NotNil(t, line)
 	assert.Equal(t, "valkey: connection refused", line["err"])
 }
-
-// --- failures ----------------------------------------------------------------
 
 // A store failure is a 500 problem that keeps the driver out of the body and
 // puts the cause in the log line of the request; a deadline is a 504.

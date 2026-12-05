@@ -1,20 +1,8 @@
-// Package kafkatest is the conformance suite of libs/kafka: the behaviour
-// every provider (libs/kafka-rdkafka, libs/kafka-franz) must show against a
-// real broker — delivery with headers and trace context, retries,
-// Permanent, the dead-letter topic, commit-after-handle across restarts,
-// graceful drain, rebalances without loss, partitions lost with an expired
-// session, Close during Run, ^regex
-// subscriptions, the error taxonomy, sends that do not fail each other, a
-// validated config that builds its clients, and the client metrics. A
-// provider's integration suite calls [Run] with a [Harness] built from its
-// own admin client; the expectations are the same for both.
-//
-// It is a module of its own: [TrustStore] and [SASLSSL] start broker
-// containers, and that stack (testcontainers, the Docker client) must not
-// reach the go.mod of libs/kafka or of a provider. A provider's go.mod
-// therefore never requires this module — its integration module does.
-//
-// Test-only code: import it from _test.go files.
+// Package kafkatest verifies provider behavior against a real broker, including
+// delivery, retries, dead letters, commits, shutdown, rebalances, errors, and
+// metrics. Provider integration suites call [Run] with a [Harness].
+// Container-based TLS helpers live in this separate test-only module to keep
+// container dependencies out of clients.
 package kafkatest
 
 import (
@@ -75,8 +63,6 @@ func Run(t *testing.T, h Harness) {
 	t.Run("Producer_ErrorTaxonomy", func(t *testing.T) { errorTaxonomy(t, h) })
 	t.Run("Producer_LazyConnectStartsWithoutBrokers", func(t *testing.T) { lazyConnect(t, h) })
 }
-
-// ── helpers ──────────────────────────────────────────────────────────────────
 
 func newProducer(t testing.TB, h Harness, topic string) *kafka.Producer {
 	t.Helper()
@@ -223,8 +209,6 @@ func sendN(t testing.TB, p *kafka.Producer, topic string, n int) {
 		}))
 	}
 }
-
-// ── tests ────────────────────────────────────────────────────────────────────
 
 // One trip through the broker proves delivery, headers, both trace paths
 // (the caller's span, and a traceparent header replayed by an outbox relay),

@@ -15,11 +15,8 @@ import (
 	"github.com/wundernightmare/golang-basics/libs/tiercache"
 )
 
-// fullPropertyChecks keeps rapid at its full number of checks under -short,
-// which is how the unit layer runs and where rapid would do a fifth: the
-// properties here run in virtual time, in milliseconds, and the rarer
-// histories (a value outliving its hard deadline) need the full count. A
-// number the caller chose (-rapid.checks, RAPID_CHECKS) is left alone.
+// fullPropertyChecks preserves rapid's full count under -short for rare
+// histories. Explicit -rapid.checks or RAPID_CHECKS still wins.
 func fullPropertyChecks() {
 	flag.Parse()
 
@@ -40,20 +37,10 @@ type commit struct {
 	at      time.Time
 }
 
-// What a reader may be given, as one rule for every history: two processes
-// share an L2, rows are committed with and without an invalidation, time
-// passes — by seconds, past the soft deadline, past the hard one — and any
-// process reads any key at any moment. Every read then
-//
-//   - succeeds and returns that key's value, at a version that was committed;
-//   - is never older than the last version whose commit was followed by
-//     Invalidate — in either process, the one that invalidated or the other;
-//   - is never older than the hard TTL allows: the version that was current
-//     HardTTL (plus its jitter) ago, or a later one.
-//
-// The examples in cache_test.go each fix one path through this; here the
-// paths are drawn, in virtual time (testing/synctest), against the in-memory
-// L2.
+// Across two caches, commits, invalidations, elapsed time, and arbitrary reads:
+// every successful read returns a committed version no older than the last
+// invalidation or the jittered HardTTL horizon. cache_test.go covers individual
+// paths; this property generates histories in virtual time.
 func TestReadsAreNeverStalerThanTheCachePromises(t *testing.T) {
 	t.Parallel()
 

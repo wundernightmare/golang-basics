@@ -46,25 +46,10 @@ var ecsKeys = map[string]string{ //nolint:gochecknoglobals // read-only lookup t
 // input must not grow the cache with them.
 const maxCachedKeys = 4096
 
-// attrRewriter is the logger's slog ReplaceAttr: it masks private data in
-// every attribute and, in the ECS format, renames the well-known ones.
-//
-// Masking is by key and by shape, the same rules as [Redact]:
-//
-//   - an attribute whose key names a secret (password, token, secret, api
-//     key, credential, authorization, …) or is listed in LogConfig.RedactKeys
-//     is logged as "[redacted]" — strings, errors and composite values;
-//     the same holds for every attribute of a group with such a name.
-//     Under a name the patterns recognise, numbers, booleans, durations and
-//     times pass: max_tokens is a count. Under a listed key a number or a
-//     boolean that is not zero is hidden too, as [Redact] hides it — the
-//     operator named the data (card, phone), not its type;
-//   - a string (or an error's text) with a URL that carries credentials, or
-//     a keyword DSN with a password, has them masked wherever it appears;
-//   - headers and string maps get the same treatment entry by entry, structs
-//     and lists go through [Redact].
-//
-// The message itself is not rewritten: do not format secrets into it.
+// attrRewriter masks attributes and applies ECS names. Secret-looking groups
+// redact their contents while preserving nonsecret scalars such as max_tokens;
+// explicitly listed keys also redact nonzero numbers and booleans. URLs, DSNs,
+// headers, maps, structs, and lists follow [Redact]. Messages are not scanned.
 type attrRewriter struct {
 	ecs   bool
 	extra map[string]struct{}

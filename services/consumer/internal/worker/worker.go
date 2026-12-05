@@ -1,14 +1,5 @@
-// Package worker implements the consumer loop: it drains the tasks.events topic
-// via the shared libs/kafka consumer and applies each task event
-// (task.created / task.updated / task.deleted). It is the "broker-fed worker"
-// shape of this monorepo — the counterpart to services/tasks, which produces
-// these events through its outbox, and a real-broker version of
-// services/heartbeat's ticker.
-//
-// It is also the worked example of an idempotent at-least-once consumer:
-// libs/kafka may deliver a record twice (a crash between processing and
-// commit, a rebalance, the outbox relay re-publishing), so the worker
-// remembers the event ids it has applied and skips a repeat.
+// Package worker applies task events from Kafka. It deduplicates event IDs to
+// make at-least-once delivery idempotent.
 package worker
 
 import (
@@ -136,19 +127,10 @@ func (e taskEvent) taskID() string {
 	return ""
 }
 
-// Handle applies one event; it is the [kafka.Handler] the worker runs.
-//
-// Dispatch is on the event_type header, falling back to an "event_type"
-// field in the payload, and to task.created for a payload with neither (the
-// tasks relay always sends the header; nothing in this repository sends the
-// fallbacks). An undecodable payload or an unknown type is a
-// [kafka.Permanent] error: no retry can fix it, so it goes straight to the
-// dead-letter topic. An event id already applied is acknowledged without
-// being applied again.
-//
-// ctx carries the record's process span (continued from the producer's trace
-// via the record headers) and the event id as request_id, so the *Context
-// log calls stamp both.
+// Handle applies one event, using the event_type header, payload field, or
+// task.created fallback. Invalid payloads and unknown types return
+// [kafka.Permanent]; duplicate event IDs are acknowledged without reapplying.
+// ctx includes the record span and event ID as request_id.
 func (w *Worker) Handle(ctx context.Context, msg kafka.Message) error {
 	var evt taskEvent
 	if err := json.Unmarshal(msg.Value, &evt); err != nil {

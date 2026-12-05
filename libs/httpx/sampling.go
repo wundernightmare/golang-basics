@@ -9,20 +9,10 @@ import (
 	"time"
 )
 
-// samplingHandler drops repetitive debug/info records the way zap's sampler
-// does: per (level, message) and per tick it passes the first `initial`
-// records, then every `thereafter`-th. Warn and error always pass, as does
-// anything logged under a [WithDebugLogging] context. Counters
-// live in a fixed table indexed by a hash of the message, so memory is bounded
-// and the hot path allocates nothing. Each slot is guarded by its own mutex:
-// window reset and increment must be one step, or a count racing the reset is
-// erased and an extra record slips through; two messages sharing a slot share a
-// budget, which is an acceptable imprecision for a rate limiter.
-//
-// The point is cost control: an access log at 20k req/s or a tight loop
-// logging every item would otherwise spend more CPU on JSON encoding than on
-// the work itself. What survives is enough to see the shape of traffic;
-// metrics carry the exact counts.
+// samplingHandler passes the first initial debug/info records per level,
+// message, and tick, then every thereafter-th. Warn, error, and
+// [WithDebugLogging] always pass. A fixed hash table bounds memory; colliding
+// messages share a budget. Per-slot locks make window reset and increment atomic.
 type samplingHandler struct {
 	slog.Handler
 	initial    uint64
@@ -55,13 +45,9 @@ func (c *sampleCounter) inc(now, tick int64) uint64 {
 	return c.n
 }
 
-// newSamplingHandler takes its fallbacks for thereafter and tick here rather
-// than from the Config tags: a LogConfig can be built without a Config, and
-// Config itself keeps a zero LogSampleThereafter (see keepsZero). Neither
-// zero can be used as it is — Handle divides by thereafter, and with a zero
-// tick every record would open a new window and pass. 100 repeats the
-// LOG_SAMPLE_THEREAFTER tag default; one second is the window LogConfig
-// documents for SampleTick.
+// newSamplingHandler defaults thereafter to 100 and tick to one second because
+// zero would divide by zero or reopen the window for every record. LogConfig
+// may be built independently of Config.
 func newSamplingHandler(next slog.Handler, initial, thereafter int, tick time.Duration) *samplingHandler {
 	if thereafter <= 0 {
 		thereafter = 100

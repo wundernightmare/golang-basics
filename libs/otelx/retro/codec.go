@@ -17,33 +17,19 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// A span as bytes, for the arena: everything a ReadOnlySpan holds but its
-// resource (one for the process), written once into a buffer the caller owns
-// and read back when the trace is triggered.
+// Spans use a private, build-local binary format in caller-owned arena buffers;
+// resources are process-wide. Lengths and counts are varints, fixed integers
+// little-endian, and strings length-prefixed UTF-8.
 //
-// The format is private to the process and to the build — the bytes never
-// leave the arena and do not outlive it — so it has no compatibility to
-// keep: counts and lengths are varints, fixed-width integers little-endian,
-// strings UTF-8 with a length in front.
-//
-// Two things a service repeats in every span are written once:
-//
-//   - the instrumentation scope (a tracer per library): its number in a
-//     table of the scopes seen;
-//   - strings that come from the code — attribute keys, span and event
-//     names, the values of the closed sets (http.request.method,
-//     messaging.*, db.*, …): their number in the dictionary instead of the
-//     text. Values that come from data (ids, addresses, paths) stay inline:
-//     they would fill the dictionary and repeat nothing.
+// Instrumentation scopes and repeated code-defined strings use dictionary IDs.
+// Data-derived values remain inline to avoid unbounded dictionary growth.
 const (
 	// dictionaryMax is the most strings the dictionary holds. They are never
 	// removed — a record in the arena may name any of them — so the count
 	// bounds its memory.
 	dictionaryMax = 4096
-	// valuesMax is where attribute values stop getting a number, and
-	// namesMax where span and event names do: both may carry data after
-	// all, and the first to fill the dictionary must not be the values — a
-	// name saves more bytes per span — nor either of them before the keys.
+	// valuesMax and namesMax reserve dictionary space for attribute keys by
+	// limiting values to a quarter and names to half.
 	valuesMax = dictionaryMax / 4
 	namesMax  = dictionaryMax / 2
 	// internedLenMax: a longer string is written inline.
@@ -150,8 +136,6 @@ func hasStaticValue(key attribute.Key) bool {
 
 	return false
 }
-
-// ── Writing ────────────────────────────────────────────────────────────────
 
 func putUvarint(dst []byte, v int) []byte {
 	return binary.AppendUvarint(dst, uint64(max(v, 0)))
@@ -370,8 +354,6 @@ func (c *codec) encode(dst []byte, span sdktrace.ReadOnlySpan) ([]byte, bool) {
 
 	return dst, true
 }
-
-// ── Reading ────────────────────────────────────────────────────────────────
 
 // reader walks the bytes of one record. A read past the end, or of something
 // that cannot be, sets bad and returns zero values from then on: the caller

@@ -107,68 +107,20 @@ git hooks use it: `--all` (lint / test / vuln matrices), `--integration`
 
 ## Comments
 
-A comment carries what the reader cannot get from the code in front of them:
-the **reason** (the failure prevented, the trade-off taken, a consequence
-that is not obvious), an **invariant**, or a **contract** — what a caller may
-rely on without opening the body. What the name or the next lines already
-say is not repeated: a comment that restates them is one more thing to keep
-in step.
+Follow `AGENTS.md`. Repository-specific rules:
 
-For every comment:
-
-1. **One home per fact.** A list, an order, a number taken from a dependency
-   is written in one place — next to the code that makes it true — and other
-   comments point there (`see newAdminMux`); a copy drifts. The home of a
-   default is its `Config` field (the tag and the comment beside it):
-   elsewhere name the key, not the value. Where a list is unavoidable, name
-   the criterion, not the members: "the services with
-   `internal/kafkaprovider`", not "tasks and consumer". Text in shared code
-   holds for every implementation behind it (both Kafka providers, both L1
-   stores); what holds for one lives in that one.
-2. **A suppression is a claim.** `//nolint:<linter> // <why>` and
-   `// nosemgrep: <rule> -- <why>` give a reason that stands on its own (no
-   "same", no "as above") and can be checked (name the function that bounds
-   the value); gosec reasons carry the rule (`// G115: …`). When the cause
-   goes, the directive goes — and a directive for a linter that is disabled
-   in `.golangci.yml` is not written.
-3. **A claim about a dependency or the OS** carries the version it was seen
-   in or the test that pins it. A workaround for a defect is
-   `UPSTREAM-WORKAROUND(<dependency> <version>): <what> (docs/UPSTREAM-WORKAROUNDS.md)`
-   with its row there.
-4. **History lives in the commit.** "The old code…", "was removed", "as
-   before" describe something the reader cannot see; say what the code
-   guarantees now.
-5. **No invented reasons.** If a reason cannot be established from the code,
-   its tests or its history, leave the comment out and ask — a plausible
-   guess is worse than nothing. This outranks rule 8.
-
-**Configuration and exported API** — a `Config` field, an environment key,
-an exported identifier, a package doc — are read by someone who turns a knob
-or calls a function without the code open. Say what it does, the unit, what
-zero means, what breaks at the edges, at whatever length that takes.
-
-**Everything else** is read with the code open, so additionally:
-
-6. **No restating.** Not the name (`// release frees a slot`,
-   `// len is the number of ids`), not the next lines narrated, not a bare
-   `// Close implements io.Closer`. An unexported identifier whose name and
-   signature say it all has no comment.
-7. **A contract earns its line** when the signature does not show it: what a
-   returned bool or nil means, the order of a result, who owns a buffer,
-   that a lock must be held (`x.mu must be held`), which edge is accepted.
-   Describe the condition the code tests, not the intent behind it.
-8. **A literal wait or size outside configuration** has a name or a clause
-   saying why this value.
-9. **A mutex guards the fields below it, up to the next blank line**; it is
-   declared that way and needs no comment. A comment is owed only when it
-   guards something else (a field elsewhere, a call order, another lock's
-   ordering).
-10. **"Never", "only", "first", "every" are claims.** Write one where the
-    reader can check it in the same function; otherwise scope it ("first
-    within `tuneRuntime`").
-11. **A design note longer than its identifier deserves** goes in a block of
-    its own after the imports (or in `doc.go`); the identifier keeps its
-    contract.
-
-Tests follow the same rules: the comment on a test states the rule it
-proves when the test's name does not, never the steps it takes.
+1. **One home per fact.** Defaults belong to their `Config` field; elsewhere
+   name the key, not its value. Lists use criteria instead of enumerating
+   implementations. Shared code describes behavior common to every provider;
+   provider-specific behavior stays in that provider.
+2. **Suppressions justify themselves.** `//nolint:<linter> // <why>` and
+   `// nosemgrep: <rule> -- <why>` are specific and verifiable; gosec reasons
+   name the rule. Remove directives when their cause or linter disappears.
+3. **Dependency workarounds name the affected version and removal test.** Use
+   `UPSTREAM-WORKAROUND(<dependency> <version>): <what>` and document it in
+   `docs/UPSTREAM-WORKAROUNDS.md`.
+4. **No history or invented rationale.** State current behavior and only
+   reasons supported by code, tests, or project history.
+5. **Public API documentation is concise but complete:** behavior, units,
+   zero values, and edge conditions that types do not express.
+6. **Tests state the rule they prove, not their steps.**

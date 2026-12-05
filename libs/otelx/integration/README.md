@@ -1,14 +1,8 @@
 # otelx / integration
 
-The path a span really takes: the SDK that `otelx.Init` builds → OTLP over
-HTTP → an OpenTelemetry Collector → a trace store. The tail-sampling tests run
-**the configuration this repository ships**
-([`docker/observability/otel-collector.yml`](../../../docker/observability/otel-collector.yml),
-mounted as it is, not a copy); a separate mTLS receiver proves client
-certificate authentication and the export timeout. What is asserted is what
-reaches the store and what the caller sees when an export cannot answer. A Go
-module of its own, inside `otelx`'s folder: testcontainers and the Docker
-client are this module's dependencies and never appear in `otelx`'s `go.mod`.
+Integration tests follow spans through the SDK, OTLP, the shipped collector
+configuration, and Jaeger. Additional cases cover mTLS and export timeouts.
+This separate module keeps test dependencies out of `otelx`.
 
 ```sh
 just mod libs/otelx/integration test   # from the repo root; needs Docker

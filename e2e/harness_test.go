@@ -324,8 +324,6 @@ func (s *service) logLines() []map[string]any {
 	return lines
 }
 
-// ── environment ─────────────────────────────────────────────────────────────
-
 // binDir is E2E_BIN_DIR, default ../.build (the workspace root's .build/).
 func binDir(t testing.TB) string {
 	t.Helper()

@@ -75,43 +75,19 @@ func LoadMigrations(fsys fs.FS) ([]Migration, error) {
 	return out, nil
 }
 
-// Migrate brings the schema up to date from the NNN_name.sql files at the
-// root of fsys (typically an embed.FS; use fs.Sub for a subdirectory). It is
-// safe to run on every boot of every replica:
+// Migrate applies NNN_name.sql files from the root of fsys in version order.
+// Each migration and its schema_migrations row run in one transaction in the
+// current schema. An advisory transaction lock serializes concurrent replicas;
+// ctx alone bounds lock waits.
 //
-//   - applied versions are recorded in schema_migrations(version, name,
-//     applied_at), created on first run, in the connection's current schema
-//     (search_path) — so one database can hold several isolated schemas;
-//   - each migration runs in its own transaction together with its
-//     schema_migrations row: it applies completely or not at all, and a
-//     failure stops the run with the file name in the error, leaving the
-//     earlier migrations applied;
-//   - every transaction first takes pg_advisory_xact_lock on a key derived
-//     from the current schema and then re-reads schema_migrations, so
-//     concurrent runners (replicas booting together) serialise: the second
-//     one waits, then finds the version applied and skips it. The wait is
-//     bounded by ctx alone — the session's lock_timeout and statement_timeout
-//     are lifted for it, since the holder may be running a long migration. A
-//     transaction-scoped lock is released by commit / rollback / a dropped
-//     connection, so a crashed runner cannot leave the lock held, and it
-//     works through a transaction-pooling proxy where a session lock would
-//     not.
-//
-// The migration itself runs under the pool's session timeouts
-// (DB_STATEMENT_TIMEOUT, DB_LOCK_TIMEOUT), each statement of the file on its
-// own. A statement that needs longer — a backfill, an index on a large table
-// — says so in its file, where the setting lasts until the end of that
-// migration's transaction:
+// Session timeouts apply to migration statements. Override one within the
+// migration transaction when needed:
 //
 //	SET LOCAL statement_timeout = '10min';
 //
-// Migrate takes the raw pool: DB_OP_TIMEOUT does not apply, ctx is the only
-// client-side bound. [DB.Migrate] is the same on a [DB].
-//
-// Migrations are forward-only; there is no "down". An applied version is
-// known by its number alone — no checksum is kept, so an edit to a file that
-// has already run is not noticed. A migration that must not
-// run in a transaction (CREATE INDEX CONCURRENTLY) does not belong here.
+// DB_OP_TIMEOUT does not apply; ctx is the only client-side bound. Migrations
+// are forward-only and tracked by version without checksums. Do not use this
+// for statements that forbid transactions, such as CREATE INDEX CONCURRENTLY.
 func Migrate(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS, log *slog.Logger) error {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)

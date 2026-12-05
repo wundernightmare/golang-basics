@@ -1,16 +1,7 @@
 #!/usr/bin/env bash
-# host-services-spawn.sh — build + run the golang-basics services on the host.
-#
-# The Go analogue of the Rust sibling repo's host-services-spawn.sh: it spawns
-# each service as a background process, writing one pidfile + logfile per
-# service under .run/, plus a shared env file you can source to point tools
-# (curl, k6) at the right ports. There is no external infra to wait on — these
-# services have no dependencies — so bring-up is just "build, run, health-poll".
-#
-# Usage:
-#   scripts/host-services-spawn.sh                 # all services
-#   scripts/host-services-spawn.sh ping            # only these
-#   scripts/host-services-spawn.sh --stop          # stop everything started here
+# Usage: scripts/host-services-spawn.sh [SERVICE…|--stop]
+# Builds and starts dependency-free host services, writes PID, log, and shared
+# environment files under .run, and waits for health. --stop stops them.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

@@ -16,13 +16,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// newTransport builds the client's own transport. It does not clone
-// http.DefaultTransport: that is a variable a process may have replaced —
-// tracing agents wrap it — and New must not depend on what it holds. Proxy,
-// dialer, HTTP/2 and the TLS and 100-continue timeouts are set as net/http
-// sets them on its default transport (go1.27); the rest comes from cfg.
-// roots, when not nil, is the whole trust store (a target's ca_file): the
-// system's authorities are not consulted.
+// newTransport builds from net/http defaults and cfg rather than the mutable
+// http.DefaultTransport. Non-nil roots replace system authorities.
 func newTransport(cfg *Config, roots *x509.CertPool) *http.Transport {
 	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 
