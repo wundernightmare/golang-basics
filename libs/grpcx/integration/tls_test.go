@@ -30,7 +30,7 @@ import (
 func TestTLS_HandshakeThatCannotSucceed(t *testing.T) {
 	t.Parallel()
 
-	srv := jaeger(t)
+	srv := traceServer(t)
 
 	cases := []struct {
 		name, addr, cause string
@@ -79,7 +79,7 @@ func TestTLS_HandshakeThatCannotSucceed(t *testing.T) {
 func TestTLS_CleartextToTheTLSPort(t *testing.T) {
 	t.Parallel()
 
-	client, conn := dial(t, policy(jaeger(t).TLS, cleartext, touchyBreaker))
+	client, conn := dial(t, policy(traceServer(t).TLS, cleartext, touchyBreaker))
 
 	start := time.Now()
 	err := export(t.Context(), t, conn, 3, "tls")
@@ -95,7 +95,7 @@ func TestTLS_CleartextToTheTLSPort(t *testing.T) {
 func TestTLS_WaitForReadyOnAHandshakeThatCannotSucceed(t *testing.T) {
 	t.Parallel()
 
-	client, conn := dial(t, policy(jaeger(t).Expired, touchyBreaker, timeout(700*time.Millisecond),
+	client, conn := dial(t, policy(traceServer(t).Expired, touchyBreaker, timeout(700*time.Millisecond),
 		func(tc *grpcx.TargetConfig) { tc.WaitForReady = true }))
 
 	start := time.Now()

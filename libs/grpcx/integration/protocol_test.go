@@ -1,7 +1,7 @@
 package integration_test
 
-// The protocol layer: grpcx in front of a real gRPC server (Jaeger's OTLP
-// receiver and query API) on a healthy network — every transport the library
+// The protocol layer: grpcx in front of a local OTLP/query gRPC server on a
+// healthy network — every transport the library
 // can be configured for, a unary call and a server stream, and the server's
 // own verdicts.
 
@@ -31,7 +31,7 @@ import (
 func TestExport_ArrivesOverEveryTransport(t *testing.T) {
 	t.Parallel()
 
-	srv := jaeger(t)
+	srv := traceServer(t)
 
 	transports := []struct {
 		name, addr string
@@ -74,7 +74,7 @@ func TestExport_ArrivesOverEveryTransport(t *testing.T) {
 func TestExport_TheServersVerdictIsAnAnswer(t *testing.T) {
 	t.Parallel()
 
-	srv := jaeger(t)
+	srv := traceServer(t)
 	client, conn := dial(t, policy(srv.Plain, cleartext, touchyBreaker))
 
 	// Eight megabytes against the server's four-megabyte limit.
@@ -100,7 +100,7 @@ func TestStream_EveryMessageAndOneCall(t *testing.T) {
 	const traces, each = 100, 20
 
 	service := seed(t, traces, each)
-	client, conn := dial(t, policy(jaeger(t).Query, cleartext))
+	client, conn := dial(t, policy(traceServer(t).Query, cleartext))
 
 	stream, err := findTraces(t.Context(), t, conn, service)
 	require.NoError(t, err)
@@ -135,7 +135,7 @@ func TestStream_TheDefaultDeadlineCoversTheWholeStream(t *testing.T) {
 	t.Parallel()
 
 	service := seed(t, 60, 20)
-	srv := jaeger(t)
+	srv := traceServer(t)
 
 	t.Run("a slow reader runs out of time", func(t *testing.T) {
 		t.Parallel()
@@ -197,7 +197,7 @@ func TestStream_CallerCancelsMidStream(t *testing.T) {
 	t.Parallel()
 
 	service := seed(t, 100, 20)
-	client, conn := dial(t, policy(jaeger(t).Query, cleartext, touchyBreaker))
+	client, conn := dial(t, policy(traceServer(t).Query, cleartext, touchyBreaker))
 
 	ctx, cancel := context.WithCancel(t.Context())
 

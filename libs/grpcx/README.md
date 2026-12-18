@@ -254,7 +254,7 @@ outlier detection is the finer tool.
 | --- | --- | --- |
 | Unit | `*_test.go` here — an in-process gRPC server on loopback; `dns_test.go` with a real name server on loopback (`testx.DNS`) and gRPC's resolver | the breaker's view of every status, streams, config and service-config rendering (every rendered document goes through grpc-go's parser); where a caller's interceptors run; a resolver's service config being ignored; a name that does not resolve, a silent name server, a record that moves |
 | Mutation | `.gremlins.yaml`, nightly | whether those tests notice a flipped comparison |
-| Integration | [`integration/`](integration) — a module of its own, so testcontainers, Toxiproxy and the OTLP stubs stay out of this `go.mod` | a real server (Jaeger) over cleartext, TLS, TLS 1.3 and mutual TLS; a real stream; an HTTP gateway and a database on the other end; TCP faults at a named point; what retries, `wait_for_ready` and keepalive do on a real network — keepalive reaching gRPC at all is pinned only here (grpc-go pings no sooner than after 10 s, too slow for the unit layer); the config embedded in a service's file and loaded by `httpx.LoadYAML` |
+| Integration | [`integration/`](integration) — a module of its own, so testcontainers, Toxiproxy and the OTLP stubs stay out of this `go.mod` | a local OTLP/query gRPC server over cleartext, TLS, TLS 1.3 and mutual TLS; a real stream; an HTTP gateway and a database on the other end; TCP faults at a named point; what retries, `wait_for_ready` and keepalive do on a real network — keepalive reaching gRPC at all is pinned only here (grpc-go pings no sooner than after 10 s, too slow for the unit layer); the config embedded in a service's file and loaded by `httpx.LoadYAML` |
 
 ## Develop
 

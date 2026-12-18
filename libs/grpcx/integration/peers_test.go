@@ -121,11 +121,11 @@ func TestNonGRPCPeer_Postgres(t *testing.T) {
 //     still holds one batch. A server that appends would hold two;
 //   - retry_methods naming other methods only: this one is not retried.
 //
-//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of Jaeger and owns the "counted" listener
+//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of the local server and owns the "counted" listener
 func TestChaos_LostAcknowledgement(t *testing.T) {
-	jaeger(t)
+	traceServer(t)
 
-	proxy := containers.ProxyTo(t, "otlp-counted", containers.FixtureContainer(t, "jaeger"), otlpCounted)
+	proxy := containers.ProxyToHostPort(t, "otlp-counted", otlpCounted)
 
 	const batch = 11
 
@@ -203,7 +203,7 @@ func TestChaos_LostAcknowledgement(t *testing.T) {
 	t.Run("retry_methods without Export: not retried", func(t *testing.T) {
 		got := lose(t, func(tc *grpcx.TargetConfig) {
 			tc.RetryMaxAttempts = 5
-			tc.RetryMethods = []string{"jaeger.api_v3.QueryService"}
+			tc.RetryMethods = []string{"integration.test.TraceQuery"}
 		})
 		require.Equal(t, codes.Unavailable, status.Code(got.err), "%v", got.err)
 		assert.InDelta(t, 0, got.retries, 0)

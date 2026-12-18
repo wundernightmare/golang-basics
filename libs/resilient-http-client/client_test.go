@@ -385,7 +385,9 @@ func TestSendWithRetry_RetriesTransientStatus(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 	assert.Equal(t, int32(3), hits.Load())
 	assert.InDelta(t, 2, metric(t, c, "http_client_retries_total", map[string]string{"target": "api"}), 0)
-	assert.InDelta(t, 2, metric(t, c, "http_client_requests_total", map[string]string{"outcome": "5xx"}), 0)
+	assert.InDelta(t, 1, metric(t, c, "http_client_requests_total", map[string]string{"outcome": "2xx"}), 0, "three attempts are one logical call with the final outcome")
+	assert.InDelta(t, -1, metric(t, c, "http_client_requests_total", map[string]string{"outcome": "5xx"}), 0, "attempt outcomes are not mixed into the call metric")
+	assert.InDelta(t, 1, metric(t, c, "http_client_request_duration_seconds", nil), 0, "the whole retry loop is one latency observation")
 }
 
 func TestSendWithRetry_GivesUpAfterMaxAttemptsAndOnNonRetryable(t *testing.T) {
@@ -584,7 +586,7 @@ func TestSend_TimeoutIsABreakerFailure(t *testing.T) {
 
 	assert.InDelta(t, 2, metric(t, client, "http_client_requests_total", map[string]string{"outcome": "timeout"}), 0)
 	assert.InDelta(t, 1, metric(t, client, "http_client_requests_total", map[string]string{"outcome": "circuit_open"}), 0)
-	assert.InDelta(t, 2, metric(t, client, "http_client_request_duration_seconds", nil), 0, "the rejected one never reached the network")
+	assert.InDelta(t, 3, metric(t, client, "http_client_request_duration_seconds", nil), 0, "local rejection is a logical call too")
 	assert.InDelta(t, 1, metric(t, client, "http_client_circuit_breaker_transitions_total", map[string]string{"from": "closed", "to": "open"}), 0)
 	assert.InDelta(t, 1, metric(t, client, "http_client_circuit_breaker_state", nil), 0)
 }

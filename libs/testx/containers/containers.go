@@ -223,6 +223,25 @@ type fixtureSet struct {
 
 var fixtures fixtureSet
 
+// OnTerminate registers a process-owned fixture for the same teardown order as
+// container fixtures. Registration is idempotent by name and runs before the
+// leak check, after all tests have finished.
+func OnTerminate(name string, terminate func(context.Context) error) {
+	fixtures.mu.Lock()
+	defer fixtures.mu.Unlock()
+
+	if _, exists := fixtures.byName[name]; exists {
+		return
+	}
+
+	if fixtures.byName == nil {
+		fixtures.byName = make(map[string]any)
+	}
+
+	fixtures.byName[name] = struct{}{}
+	fixtures.order = append(fixtures.order, func() func(context.Context) error { return terminate })
+}
+
 func (f *fixtureSet) terminators() []func(context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

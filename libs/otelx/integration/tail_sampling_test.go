@@ -3,7 +3,6 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -117,21 +116,13 @@ func (s *service) times(n int, emit func() string) []string {
 	return ids
 }
 
-// stored asks Jaeger which traces it holds for a service: trace id → number
+// stored asks VictoriaTraces which traces it holds for a service: trace id → number
 // of spans. This is the suite's ground truth — what came out of the collector.
-//
-// The question goes to Jaeger's /api/v3/traces, which answers with a stream
-// of OTLP/JSON chunks (trace ids in hex), and with 404 when it holds nothing.
+// Its Jaeger-compatible v1 API answers one JSON document with a data array.
 func stored(ctx context.Context, backend store, serviceName string) (map[string]int, error) {
-	now := time.Now().UTC()
-	query := url.Values{
-		"query.service_name":   {serviceName},
-		"query.start_time_min": {now.Add(-time.Hour).Format(time.RFC3339)},
-		"query.start_time_max": {now.Add(time.Minute).Format(time.RFC3339)},
-		"query.search_depth":   {"10000"},
-	}
+	query := url.Values{"service": {serviceName}, "limit": {"1000"}}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, backend.QueryURL+"/api/v3/traces?"+query.Encode(), http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, backend.QueryURL+"/api/traces?"+query.Encode(), http.NoBody)
 	if err != nil {
 		return nil, err
 	}
@@ -146,48 +137,34 @@ func stored(ctx context.Context, backend store, serviceName string) (map[string]
 
 	defer func() { _ = resp.Body.Close() }()
 
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
+		return nil, fmt.Errorf("victoria traces: GET /api/traces: %s: %s", resp.Status, body)
+	}
+
+	var answer struct {
+		Data []struct {
+			Spans []struct {
+				TraceID string `json:"traceID"`
+			} `json:"spans"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&answer); err != nil {
+		return nil, err
+	}
+
 	out := map[string]int{}
 
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusNotFound: // "No traces found"
-		return out, nil
-	default:
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
-
-		return nil, fmt.Errorf("jaeger: GET /api/v3/traces: %s: %s", resp.Status, body)
-	}
-
-	for dec := json.NewDecoder(resp.Body); ; {
-		var chunk struct {
-			Result struct {
-				ResourceSpans []struct {
-					ScopeSpans []struct {
-						Spans []struct {
-							TraceID string `json:"traceId"`
-						} `json:"spans"`
-					} `json:"scopeSpans"`
-				} `json:"resourceSpans"`
-			} `json:"result"`
-		}
-
-		if err := dec.Decode(&chunk); errors.Is(err, io.EOF) {
-			return out, nil
-		} else if err != nil {
-			return nil, err
-		}
-
-		for _, rs := range chunk.Result.ResourceSpans {
-			for _, ss := range rs.ScopeSpans {
-				for _, span := range ss.Spans {
-					out[span.TraceID]++
-				}
-			}
+	for _, trace := range answer.Data {
+		for _, span := range trace.Spans {
+			out[span.TraceID]++
 		}
 	}
+
+	return out, nil
 }
 
-// settled waits until Jaeger holds every trace in want for the service, and
+// settled waits until VictoriaTraces holds every trace in want for the service, and
 // returns everything it holds then.
 //
 // want must include a later trace the collector certainly keeps. Once stored,
@@ -223,6 +200,7 @@ func TestCollectorImageIsTheShippedOne(t *testing.T) {
 	compose, err := os.ReadFile(composeFile)
 	require.NoError(t, err)
 	assert.Contains(t, string(compose), "image: ${DOCKER_HUB:-docker.io}/"+collectorImage+"\n")
+	assert.Contains(t, string(compose), "image: ${DOCKER_HUB:-docker.io}/"+victoriaTracesImage+"\n")
 }
 
 // The policies of the shipped configuration, with the baseline share at 0 so
@@ -232,7 +210,7 @@ func TestCollectorImageIsTheShippedOne(t *testing.T) {
 //
 //nolint:paralleltest // serial: otelx.Init installs the OpenTelemetry globals
 func TestTailSamplingKeepsErrorsSlowAndDebugTraces(t *testing.T) {
-	backend := jaeger(t)
+	backend := victoriaTraces(t)
 	endpoint := collector(t, "0")
 	name := testx.Unique("tail")
 
@@ -277,7 +255,7 @@ func TestTailSamplingKeepsErrorsSlowAndDebugTraces(t *testing.T) {
 //
 //nolint:paralleltest // serial: otelx.Init installs the OpenTelemetry globals
 func TestTailSamplingBaselineShareIsConfigurable(t *testing.T) {
-	backend := jaeger(t)
+	backend := victoriaTraces(t)
 	endpoint := collector(t, "100")
 	name := testx.Unique("baseline")
 
@@ -297,7 +275,7 @@ func TestTailSamplingBaselineShareIsConfigurable(t *testing.T) {
 //
 //nolint:paralleltest // serial: otelx.Init installs the OpenTelemetry globals
 func TestHeadSamplingDecidesWhatTailSamplingSees(t *testing.T) {
-	backend := jaeger(t)
+	backend := victoriaTraces(t)
 	endpoint := collector(t, "0")
 	name := testx.Unique("head")
 
@@ -327,7 +305,7 @@ func TestHeadSamplingDecidesWhatTailSamplingSees(t *testing.T) {
 //
 //nolint:paralleltest // serial: otelx.Init installs the OpenTelemetry globals
 func TestAWarnLineBringsAnUnsampledTraceToTheStore(t *testing.T) {
-	backend := jaeger(t)
+	backend := victoriaTraces(t)
 	endpoint := collector(t, "100") // the collector keeps whatever arrives: this is about what is sent
 	name := testx.Unique("retro")
 

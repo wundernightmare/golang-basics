@@ -405,14 +405,20 @@ stack-down:
 
 # ── Observability (optional; joins the deps network) ──────────────────────────
 
-# Collector :4318, Jaeger :16686, VictoriaMetrics :9095, vmalert :8880, Loki :3100, Grafana :3000
+# Collector :4318, VictoriaTraces :10428, VictoriaMetrics :9095, VictoriaLogs :9428, vmalert :8880, Grafana :3000
 obs-up: infra-up
-    docker compose -f docker/observability.yml up -d
-    @echo "OTLP     http://localhost:4318 (OTLP/HTTP) ← *_OTEL_EXPORTER_OTLP_ENDPOINT=localhost:4318 + *_OTEL_EXPORTER_OTLP_INSECURE=true"
-    @echo "Jaeger   http://localhost:16686"
-    @echo "Metrics  http://localhost:9095   alerts: http://localhost:8880 (vmalert, docker/observability/rules.yml)"
-    @echo "Loki     http://localhost:3100"
-    @echo "Grafana  http://localhost:3000   (admin / admin, dashboard: golang-basics)"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    files=(-f docker/observability.yml)
+    if [[ "$(docker info --format '{{{{.LoggingDriver}}' 2>/dev/null)" != "json-file" ]]; then
+      files+=(-f docker/observability.journald.yml)
+    fi
+    docker compose "${files[@]}" up -d
+    echo "OTLP     http://localhost:4318 (OTLP/HTTP) ← *_OTEL_EXPORTER_OTLP_ENDPOINT=localhost:4318 + *_OTEL_EXPORTER_OTLP_INSECURE=true"
+    echo "Traces   http://localhost:10428 (VictoriaTraces)"
+    echo "Metrics  http://localhost:9095   alerts: http://localhost:8880 (vmalert, docker/observability/rules.yml)"
+    echo "Logs     http://localhost:9428 (VictoriaLogs)"
+    echo "Grafana  http://localhost:3000   (admin / admin, dashboard: golang-basics)"
 
 # Stop the observability stack (keeps its volumes)
 obs-down:
