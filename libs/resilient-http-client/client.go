@@ -287,22 +287,24 @@ func (c *Client) SendWithRetry(target string, req *http.Request) (*http.Response
 	return c.send(target, req, true)
 }
 
-func (c *Client) send(target string, req *http.Request, retry bool) (*http.Response, error) {
+func (c *Client) send(target string, req *http.Request, retry bool) (resp *http.Response, outErr error) {
 	p, ok := c.targets[target]
 	if !ok {
 		return nil, &OutboundError{Kind: KindInvalid, Target: target, Err: errUnknownTarget}
 	}
 
 	method := methodLabel(req.Method)
+	started := time.Now()
+
+	defer func() { c.recordCall(p, method, started, resp, outErr) }()
+
 	if req.URL == nil || (req.URL.Scheme != "http" && req.URL.Scheme != "https") || req.URL.Host == "" {
-		c.count(p, method, KindInvalid.String())
 		return nil, &OutboundError{Kind: KindInvalid, Target: target, Err: errors.New("request URL must be absolute http(s)")}
 	}
 
 	ctx := req.Context()
 
 	if !c.enter() {
-		c.count(p, method, KindShutdown.String())
 		return nil, &OutboundError{Kind: KindShutdown, Target: target}
 	}
 
@@ -323,25 +325,29 @@ func (c *Client) send(target string, req *http.Request, retry bool) (*http.Respo
 
 	for n := 1; ; n++ {
 		if err := ctx.Err(); err != nil {
-			c.count(p, method, KindCanceled.String())
 			return nil, &OutboundError{Kind: KindCanceled, Target: target, Err: err}
 		}
 
 		// A successful attempt owns the in-flight count from here: its body
 		// gives it back when it is done (see responseBody).
-		resp, outErr := c.attempt(ctx, p, req, n, method, c.leave)
-		if outErr == nil {
+		var attemptErr *OutboundError
+
+		resp, attemptErr = c.attempt(ctx, p, req, n, c.leave)
+		if attemptErr == nil {
 			leave = nil
+			outErr = nil
 
 			return resp, nil
 		}
 
-		if n >= attempts || !retryable(outErr) {
+		outErr = attemptErr
+
+		if n >= attempts || !retryable(attemptErr) {
 			return nil, outErr
 		}
 
-		delay := max(fullJitter(n, p.cfg.RetryBaseDelay, p.cfg.RetryMaxDelay), outErr.RetryAfter)
-		if outErr.RetryAfter > p.cfg.RetryMaxDelay {
+		delay := max(fullJitter(n, p.cfg.RetryBaseDelay, p.cfg.RetryMaxDelay), attemptErr.RetryAfter)
+		if attemptErr.RetryAfter > p.cfg.RetryMaxDelay {
 			return nil, outErr
 		}
 
@@ -353,19 +359,34 @@ func (c *Client) send(target string, req *http.Request, retry bool) (*http.Respo
 			c.m.budgetExhausted.WithLabelValues(target).Inc()
 			c.warn(ctx, p, "resilient: retry budget exhausted", "url", logURL(req.URL))
 
-			outErr.RetryBudgetExhausted = true
+			attemptErr.RetryBudgetExhausted = true
 
 			return nil, outErr
 		}
 
 		if !sleep(ctx, delay) {
-			c.count(p, method, KindCanceled.String())
 			return nil, &OutboundError{Kind: KindCanceled, Target: target, Err: ctx.Err()}
 		}
 
 		c.m.retries.WithLabelValues(target).Inc()
-		c.log.DebugContext(ctx, "resilient: retrying", "target", target, "attempt", n+1, "after", outErr.Kind.String())
+		c.log.DebugContext(ctx, "resilient: retrying", "target", target, "attempt", n+1, "after", attemptErr.Kind.String())
 	}
+}
+
+func (c *Client) recordCall(p *policy, method string, started time.Time, resp *http.Response, outErr error) {
+	outcome := KindInvalid.String()
+	if outErr == nil && resp != nil {
+		outcome = statusOutcome(resp.StatusCode)
+	} else if oe, ok := errors.AsType[*OutboundError](outErr); ok {
+		if oe.Kind == KindStatus {
+			outcome = statusOutcome(oe.StatusCode)
+		} else {
+			outcome = oe.Kind.String()
+		}
+	}
+
+	c.m.requests.WithLabelValues(p.name, method, outcome).Inc()
+	c.m.duration.WithLabelValues(p.name, method).Observe(time.Since(started).Seconds())
 }
 
 // admission is what an admitted attempt holds until it ends: the breaker's
@@ -402,7 +423,7 @@ func (a *admission) release() {
 // releases the attempt and then calls done — when it is closed, or when the
 // attempt's time is over; on failure an error, with everything already
 // released and done not called.
-func (c *Client) attempt(ctx context.Context, p *policy, req *http.Request, n int, method string, done func()) (resp *http.Response, outErr *OutboundError) {
+func (c *Client) attempt(ctx context.Context, p *policy, req *http.Request, n int, done func()) (resp *http.Response, outErr *OutboundError) {
 	// The attempt timeout starts before the waits, so they count against it.
 	actx, cancel := ctx, context.CancelFunc(func() {})
 	if p.cfg.Timeout > 0 {
@@ -410,8 +431,6 @@ func (c *Client) attempt(ctx context.Context, p *policy, req *http.Request, n in
 	}
 
 	reject := func(kind Kind, err error) (*http.Response, *OutboundError) {
-		c.count(p, method, kind.String())
-
 		if kind != KindCanceled {
 			c.warn(ctx, p, "resilient: request rejected", "url", logURL(req.URL), "reason", kind.String())
 		}
@@ -476,7 +495,6 @@ func (c *Client) attempt(ctx context.Context, p *policy, req *http.Request, n in
 		body, err := req.GetBody()
 		if err != nil {
 			adm.settle(resilience.OutcomeIgnored)
-			c.count(p, method, KindInvalid.String())
 
 			return nil, &OutboundError{Kind: KindInvalid, Target: p.name, Err: fmt.Errorf("replay body: %w", err)}
 		}
@@ -488,15 +506,11 @@ func (c *Client) attempt(ctx context.Context, p *policy, req *http.Request, n in
 		r.Header.Set("User-Agent", c.userAgent)
 	}
 
-	start := time.Now()
 	resp, err := p.hc.Do(r) //nolint:gosec // G704: sending the caller's request is this package's purpose; redirects are host-pinned
-	c.m.duration.WithLabelValues(p.name, method).Observe(time.Since(start).Seconds())
-
 	if err != nil {
 		kind, o := classify(ctx, actx, err)
 
 		adm.settle(o)
-		c.count(p, method, kind.String())
 
 		// http.Client.Do fails with a *url.Error, whose text quotes the URL,
 		// query string included: only its cause goes to the log and into
@@ -513,7 +527,6 @@ func (c *Client) attempt(ctx context.Context, p *policy, req *http.Request, n in
 	}
 
 	code := resp.StatusCode
-	c.count(p, method, statusOutcome(code))
 
 	if code < 400 {
 		// The dependency has only answered with headers so far: the breaker
@@ -577,10 +590,6 @@ func classify(parent, attempt context.Context, err error) (Kind, resilience.Outc
 	}
 
 	return KindConnection, resilience.OutcomeFailure
-}
-
-func (c *Client) count(p *policy, method, outcome string) {
-	c.m.requests.WithLabelValues(p.name, method, outcome).Inc()
 }
 
 // warn logs at warn level: per target a burst of ten lines, then one a

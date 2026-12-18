@@ -25,7 +25,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/wundernightmare/golang-basics/libs/otelx/retro"
@@ -435,6 +435,7 @@ func TestNewResource_DescribesTheProcess(t *testing.T) {
 
 	res, err := newResource(context.Background(), Config{ServiceName: "svc", Version: "1.2.3", Environment: "staging"})
 	require.NoError(t, err)
+	assert.Equal(t, semconv.SchemaURL, res.SchemaURL(), "the resource declares the OSS semantic-conventions version the SDK uses")
 
 	got := map[attribute.Key]string{}
 	for _, kv := range res.Attributes() {

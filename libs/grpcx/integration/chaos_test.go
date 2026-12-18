@@ -28,13 +28,13 @@ import (
 	"github.com/wundernightmare/golang-basics/libs/testx/containers"
 )
 
-// through returns the proxy in front of one of Jaeger's ports.
-func through(t *testing.T, name, port string) *containers.Proxy {
+// through returns the proxy in front of one of the local trace server's ports.
+func through(t *testing.T, name, addr string) *containers.Proxy {
 	t.Helper()
 
-	jaeger(t)
+	traceServer(t)
 
-	return containers.ProxyTo(t, name, containers.FixtureContainer(t, "jaeger"), port)
+	return containers.ProxyToHostPort(t, name, addr)
 }
 
 // eventually retries a call until it succeeds: after a failed connection
@@ -59,7 +59,7 @@ func eventually(t *testing.T, call func() error, msg string) {
 // twenty-second connect timeout. After the network is whole the same client
 // connects again by itself.
 //
-//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of Jaeger's TLS listener
+//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of the local server's TLS listener
 func TestChaos_TLSHandshake(t *testing.T) {
 	proxy := through(t, "otlp-tls", otlpTLS)
 
@@ -121,7 +121,7 @@ func TestChaos_TLSHandshake(t *testing.T) {
 // that asks — and after breaker.open_timeout a probe finds the dependency
 // alive and closes it.
 //
-//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of Jaeger
+//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of the local server
 func TestChaos_OutageOpensTheBreakerAndAProbeClosesIt(t *testing.T) {
 	proxy := through(t, "otlp-plain", otlpPlain)
 	client, conn := dial(t, policy(proxy.Addr, cleartext, noRetries, func(tc *grpcx.TargetConfig) {
@@ -171,7 +171,7 @@ func TestChaos_OutageOpensTheBreakerAndAProbeClosesIt(t *testing.T) {
 // wait_for_ready is the setting for that: the call waits for the connection
 // and goes through.
 //
-//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of Jaeger
+//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of the local server
 func TestChaos_AShortOutageAndWaitForReady(t *testing.T) {
 	proxy := through(t, "otlp-plain", otlpPlain)
 
@@ -211,7 +211,7 @@ func TestChaos_AShortOutageAndWaitForReady(t *testing.T) {
 // slow, over it the caller gets DeadlineExceeded at the deadline — and a
 // caller's own, shorter deadline wins over the target's.
 //
-//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of Jaeger
+//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of the local server
 func TestChaos_LatencyAgainstTheDefaultDeadline(t *testing.T) {
 	proxy := through(t, "otlp-plain", otlpPlain)
 
@@ -248,7 +248,7 @@ func TestChaos_LatencyAgainstTheDefaultDeadline(t *testing.T) {
 // breaker counts it, and it is not retried: messages were already delivered,
 // so gRPC cannot replay the call behind the caller's back.
 //
-//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of Jaeger's query API
+//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of the local server's query API
 func TestChaos_StreamCutMidWay(t *testing.T) {
 	proxy := through(t, "query", queryGRPC)
 	service := seed(t, 150, 60) // a couple of megabytes over 150 messages
@@ -289,7 +289,7 @@ func TestChaos_StreamCutMidWay(t *testing.T) {
 // A stream that arrives too slowly for the target's timeout ends in
 // DeadlineExceeded at the deadline, in the middle of the data.
 //
-//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of Jaeger's query API
+//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of the local server's query API
 func TestChaos_ThrottledStreamRunsIntoTheDeadline(t *testing.T) {
 	proxy := through(t, "query", queryGRPC)
 	service := seed(t, 150, 60)
@@ -327,7 +327,7 @@ func TestChaos_ThrottledStreamRunsIntoTheDeadline(t *testing.T) {
 // out its backoff — in which a call fails at once: that window is what
 // TestChaos_AShortOutageAndWaitForReady pins.
 //
-//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of Jaeger
+//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of the local server
 func TestChaos_IdleConnectionKilled(t *testing.T) {
 	proxy := through(t, "otlp-plain", otlpPlain)
 	client, conn := dial(t, policy(proxy.Addr, cleartext, noRetries, func(tc *grpcx.TargetConfig) { tc.WaitForReady = true }))
@@ -353,7 +353,7 @@ func TestChaos_IdleConnectionKilled(t *testing.T) {
 //
 // keepalive_time cannot be under ten seconds, so this test takes that long.
 //
-//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of Jaeger
+//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of the local server
 func TestChaos_KeepaliveDetectsASilentConnection(t *testing.T) {
 	proxy := through(t, "otlp-plain", otlpPlain)
 
@@ -396,10 +396,10 @@ func TestChaos_KeepaliveDetectsASilentConnection(t *testing.T) {
 // call to the live one — no caller sees an error; pick_first, given the dead
 // address first, moves on to the second.
 //
-//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of Jaeger
+//nolint:paralleltest // serial: shares the Toxiproxy proxy in front of the local server
 func TestChaos_LoadBalancingWithADeadAddress(t *testing.T) {
 	proxy := through(t, "otlp-plain", otlpPlain)
-	direct := jaeger(t).Plain
+	direct := traceServer(t).Plain
 
 	for _, lb := range []string{grpcx.RoundRobin, grpcx.PickFirst} {
 		t.Run(lb, func(t *testing.T) {
@@ -407,7 +407,7 @@ func TestChaos_LoadBalancingWithADeadAddress(t *testing.T) {
 			addresses.InitialState(resolver.State{Addresses: []resolver.Address{{Addr: proxy.Addr}, {Addr: direct}}})
 
 			client, conn := dial(t,
-				policy("twoaddrs:///jaeger", cleartext, noRetries, func(tc *grpcx.TargetConfig) { tc.LoadBalancing = lb }),
+				policy("twoaddrs:///trace", cleartext, noRetries, func(tc *grpcx.TargetConfig) { tc.LoadBalancing = lb }),
 				grpcx.WithDialOptions(grpc.WithResolvers(addresses)))
 			service := testx.Unique("lb")
 
