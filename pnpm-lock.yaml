@@ -203,6 +203,7 @@ overrides:
   fast-uri: ^3.1.9
   zod: ^4.6.6
   '@scalar/json-magic>undici': ^7.30.1
+  tar: ^8.2.2
 
 importers:
 
@@ -417,6 +418,11 @@ packages:
 
   ajv-formats@3.0.1:
     resolution: {integrity: sha512-8iUql50EUR+uUcdRQ3HDqa6EVyo3docL8g5WJ3FNcWmu62IbkGUue/pEyLBW8VGKKucTPgqeks4fIU1DA4yowQ==}
+    peerDependencies:
+      ajv: ^8.0.0
+    peerDependenciesMeta:
+      ajv:
+        optional: true
 
   ajv@8.20.0:
     resolution: {integrity: sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA==}
@@ -604,8 +610,8 @@ packages:
     resolution: {integrity: sha512-yEFYrVhod+hdNyx7g5Bnkkb0G6si8HJurOoOEgC8B/O0uXLHlaey/65KRv6cuWBNhBgHKAROVpc7QyYqE5gFng==}
     engines: {node: '>=20'}
 
-  tar@8.2.1:
-    resolution: {integrity: sha512-UEFA/1FvBZJDftJjqng+aNGmjCOno9kKg2dpKeXDFwn08CwPCfkPOsVj1ChABiMDs/BMPvRMo11KAsKAxh+C5A==}
+  tar@8.2.2:
+    resolution: {integrity: sha512-SD0n5qq4mQyn/g6I2TpxzUPzMiCquZOH2E6dRmJ/E9PfV6XFz9Al2lKnGjFIBEVG69k8xnkBCmw+RmD1y7M90w==}
     engines: {node: '>=22'}
 
   temporal-polyfill@1.0.9:
@@ -793,7 +799,7 @@ snapshots:
       picocolors: 1.1.1
       prettier: 3.10.3
       semver: 7.8.6
-      tar: 8.2.1
+      tar: 8.2.2
       temporal-polyfill: 1.0.9
       vscode-languageserver: 11.0.2
       vscode-languageserver-textdocument: 1.0.16
@@ -978,7 +984,7 @@ snapshots:
 
   tagged-tag@1.0.0: {}
 
-  tar@8.2.1: {}
+  tar@8.2.2: {}
 
   temporal-polyfill@1.0.9:
     dependencies:

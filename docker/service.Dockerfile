@@ -22,7 +22,7 @@ ARG ALPINE_VERSION=3.24
 ARG DOCKER_HUB=docker.io
 ARG GCR=gcr.io
 # renovate: datasource=docker depName=golang versioning=docker
-ARG GOLANG_DIGEST=sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf
+ARG GOLANG_DIGEST=sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
 # renovate: datasource=docker depName=gcr.io/distroless/static-debian13 currentValue=nonroot
 ARG DISTROLESS_DIGEST=sha256:18f4cc26c9ffa7f20a359298be7deadac5c607c8e03a02b8119f1a5fc2f82c99
 

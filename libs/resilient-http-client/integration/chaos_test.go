@@ -191,7 +191,7 @@ func TestChaos_OutageHealsWhileTheClientRetries(t *testing.T) {
 	go func() {
 		defer close(healed)
 
-		for requests(t, client, "connection") < 2 {
+		for metric(t, client, "http_client_retries_total", nil) < 2 {
 			time.Sleep(2 * time.Millisecond)
 		}
 

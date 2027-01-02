@@ -133,7 +133,7 @@ func TestTLS_TheServerRefusesTheClient(t *testing.T) {
 		_, err := client.SendWithRetry(api, get(t, "https://"+srv.TLS13+"/whoami"))
 		require.ErrorIs(t, err, resilient.KindConnection)
 		require.ErrorContains(t, err, "protocol version")
-		assert.InDelta(t, 3, requests(t, client, "connection"), 0, "retried: an alert may be transient")
+		assert.InDelta(t, 1, requests(t, client, "connection"), 0, "three attempts produce one logical call with the final outcome")
 
 		// The same listener accepts a current client.
 		assert.Equal(t, "tls1.3", whoami(t, newClient(t, policy(nil), nil), "https://"+srv.TLS13).TLS)
@@ -150,7 +150,7 @@ func TestTLS_TheServerRefusesTheClient(t *testing.T) {
 		// whatever the client does first on the connection, and the message
 		// varies with it. What must not vary is the kind.
 		require.ErrorIs(t, err, resilient.KindConnection)
-		assert.InDelta(t, 3, requests(t, anonymous, "connection"), 0)
+		assert.InDelta(t, 1, requests(t, anonymous, "connection"), 0)
 
 		identified := trusting()
 		identified.Certificates = []tls.Certificate{certs.Client}

@@ -178,11 +178,11 @@ func TestWire_StatusErrorsAndRetries(t *testing.T) {
 
 			_, err = client.SendWithRetry(api, get(t, base+"/status/502"))
 			require.ErrorIs(t, err, resilient.KindStatus)
-			assert.InDelta(t, 3, requests(t, client, "5xx"), 0, "a 502 is retried up to retry_max_attempts")
+			assert.InDelta(t, 1, requests(t, client, "5xx"), 0, "three attempts produce one logical call with the final outcome")
 
 			_, err = client.SendWithRetry(api, get(t, base+"/status/501"))
 			require.ErrorIs(t, err, resilient.KindStatus)
-			assert.InDelta(t, 4, requests(t, client, "5xx"), 0, "a 501 will not get better: sent once")
+			assert.InDelta(t, 2, requests(t, client, "5xx"), 0, "a 501 will not get better: sent once")
 
 			// The server names its own delay; the client waits it out, once per retry.
 			start := time.Now()
@@ -191,6 +191,7 @@ func TestWire_StatusErrorsAndRetries(t *testing.T) {
 			assert.Equal(t, http.StatusServiceUnavailable, outbound.StatusCode)
 			assert.Equal(t, time.Second, outbound.RetryAfter)
 			assert.GreaterOrEqual(t, time.Since(start), 2*time.Second, "two retries, a Retry-After of one second before each")
+			assert.InDelta(t, 3, requests(t, client, "5xx"), 0, "the busy call adds one logical call after its retries")
 			assert.InDelta(t, 4, metric(t, client, "http_client_retries_total", nil), 0, "two for the 502, two for /busy")
 		})
 	}
