@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,34 +26,37 @@ import (
 
 // A handshake that cannot succeed — the client will not trust the server, or
 // the server will not have the client. gRPC reports all of them as
-// Unavailable; the cause is in the message. The call fails promptly, the
-// server never sees a request, and the breaker takes the target out.
+// Unavailable. The TLS cause is normally in the message; a TLS 1.3 mTLS
+// refusal can instead surface as a broken pipe if the client writes HTTP/2
+// before reading the server's certificate-required alert. The call fails
+// promptly, the server never sees a request, and the breaker opens.
 func TestTLS_HandshakeThatCannotSucceed(t *testing.T) {
 	t.Parallel()
 
-	srv := jaeger(t)
+	srv := traceServer(t)
 
 	cases := []struct {
-		name, addr, cause string
-		opts              []grpcx.Option
+		name, addr string
+		causes     []string
+		opts       []grpcx.Option
 	}{
 		{
 			name: "server certificate from an unknown authority", addr: srv.TLS,
-			cause: "unknown authority",
+			causes: []string{"unknown authority"},
 			opts: []grpcx.Option{grpcx.WithDialOptions(grpc.WithTransportCredentials(
 				credentials.NewTLS(&tls.Config{RootCAs: x509.NewCertPool(), MinVersion: tls.VersionTLS12})))},
 		},
 		{
 			name: "server certificate for another name",
-			addr: strings.Replace(srv.TLS, "localhost", "127.0.0.1", 1), cause: "doesn't contain any IP SANs",
+			addr: strings.Replace(srv.TLS, "localhost", "127.0.0.1", 1), causes: []string{"doesn't contain any IP SANs"},
 		},
-		{name: "server certificate expired", addr: srv.Expired, cause: "expired"},
+		{name: "server certificate expired", addr: srv.Expired, causes: []string{"expired"}},
 		{
-			name: "client too old for the server", addr: srv.TLS13, cause: "protocol version",
+			name: "client too old for the server", addr: srv.TLS13, causes: []string{"protocol version"},
 			opts: []grpcx.Option{trusting(func(c *tls.Config) { c.MaxVersion = tls.VersionTLS12 })},
 		},
-		{name: "client certificate required", addr: srv.MTLS, cause: "certificate required"},
-		{name: "TLS to the cleartext port", addr: srv.Plain, cause: "first record does not look like a TLS handshake"},
+		{name: "client certificate required", addr: srv.MTLS, causes: []string{"certificate required", "broken pipe"}},
+		{name: "TLS to the cleartext port", addr: srv.Plain, causes: []string{"first record does not look like a TLS handshake"}},
 	}
 
 	for _, tc := range cases {
@@ -65,7 +69,9 @@ func TestTLS_HandshakeThatCannotSucceed(t *testing.T) {
 			start := time.Now()
 			err := export(t.Context(), t, conn, 3, service)
 			require.Equal(t, codes.Unavailable, status.Code(err), "%v", err)
-			require.ErrorContains(t, err, tc.cause)
+			require.True(t, slices.ContainsFunc(tc.causes, func(cause string) bool {
+				return strings.Contains(err.Error(), cause)
+			}), "%v does not contain any of %q", err, tc.causes)
 			assert.Less(t, time.Since(start), 3*time.Second, "refused at the handshake, not at the deadline")
 			assert.Equal(t, resilience.StateOpen, breaker(t, client))
 			assert.InDelta(t, 1, calls(t, client, "unavailable"), 0, "one call, however many attempts gRPC made below")
@@ -79,7 +85,7 @@ func TestTLS_HandshakeThatCannotSucceed(t *testing.T) {
 func TestTLS_CleartextToTheTLSPort(t *testing.T) {
 	t.Parallel()
 
-	client, conn := dial(t, policy(jaeger(t).TLS, cleartext, touchyBreaker))
+	client, conn := dial(t, policy(traceServer(t).TLS, cleartext, touchyBreaker))
 
 	start := time.Now()
 	err := export(t.Context(), t, conn, 3, "tls")
@@ -95,7 +101,7 @@ func TestTLS_CleartextToTheTLSPort(t *testing.T) {
 func TestTLS_WaitForReadyOnAHandshakeThatCannotSucceed(t *testing.T) {
 	t.Parallel()
 
-	client, conn := dial(t, policy(jaeger(t).Expired, touchyBreaker, timeout(700*time.Millisecond),
+	client, conn := dial(t, policy(traceServer(t).Expired, touchyBreaker, timeout(700*time.Millisecond),
 		func(tc *grpcx.TargetConfig) { tc.WaitForReady = true }))
 
 	start := time.Now()

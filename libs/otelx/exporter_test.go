@@ -212,16 +212,21 @@ func TestInit_TheUnprefixedExporterVariablesAreIgnored(t *testing.T) {
 //
 //nolint:paralleltest // serial: otelx.Init installs the OpenTelemetry globals
 func TestShutdown_ReportsTheSpansItCouldNotExport(t *testing.T) {
-	tel, _, lines := initTracing(t, Config{Endpoint: refusing(t), Insecure: true, SamplerRatio: 1})
+	col := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest) // a non-retryable export failure
+	}))
+	t.Cleanup(col.Close)
+	tel, _, lines := initTracing(t, Config{Endpoint: strings.TrimPrefix(col.URL, "http://"), Insecure: true, SamplerRatio: 1})
 
 	otel.Handle(errors.New("a background export failed")) // opens the throttle window, as an outage does
 	endSpans(tel, 1)
 
-	require.ErrorContains(t, tel.Shutdown(context.Background()), "connection refused")
+	shutdownErr := tel.Shutdown(context.Background())
+	require.Error(t, shutdownErr)
 
 	line := lines.Find(t, map[string]any{"msg": "tracing shutdown: spans may have been lost"})
 	require.NotNil(t, line)
-	assert.Contains(t, line["err"], "connection refused")
+	assert.Equal(t, shutdownErr.Error(), line["err"])
 }
 
 // A service's context is cancelled by the signal that stops it: the flush

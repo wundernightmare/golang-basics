@@ -22,3 +22,15 @@ Remove this waiver if a direct or transitive import of
 golang.org/x/crypto/openpgp ever appears, or if upstream splits the package
 out and publishes a fixed version.
 """
+
+[[IgnoredVulns]]
+id = "GHSA-fjhj-hvgg-j937"
+reason = """
+OSV matches the historical go.opentelemetry.io/otel/exporters/otlp/otlptrace
+module, but the vulnerable retry loop left that base module after v1.2.0. The
+installed v1.48.0 base module contains only the exporter wrapper and
+tracetransform. The concrete otlptracehttp module used by libs/otelx is also
+v1.48.0, where the overflow check is fixed; exports use the batch processor
+with a 10s timeout and shutdown has a 5s fallback. Remove this waiver when OSV
+corrects the affected module range, or if the OTLP trace exporter is removed.
+"""

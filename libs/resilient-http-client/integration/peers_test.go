@@ -93,7 +93,7 @@ func TestNonHTTPPeer_Postgres(t *testing.T) {
 			_, err := client.SendWithRetry(api, get(t, scheme+"://"+dsn.Host+"/"))
 			require.ErrorIs(t, err, resilient.KindConnection)
 			assert.Less(t, time.Since(start), time.Second, "the database hangs up at once; nothing waits for the timeout")
-			assert.InDelta(t, 3, requests(t, client, "connection"), 0, "retried as a connection error")
+			assert.InDelta(t, 1, requests(t, client, "connection"), 0, "three attempts produce one logical call with the final outcome")
 			assert.Equal(t, resilient.StateOpen, breakerState(t, client))
 
 			_, err = client.Send(api, get(t, scheme+"://"+dsn.Host+"/"))

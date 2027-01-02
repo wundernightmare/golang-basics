@@ -291,7 +291,7 @@ func tlsConfig(cfg kafka.Config) (*tls.Config, error) {
 
 	tc := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}
 	if cfg.SSLEndpointIdentificationAlgorithm == "none" {
-		tc.InsecureSkipVerify = true // the chain is still verified below; only the host name is not
+		tc.InsecureSkipVerify = true //nolint:gosec // G402: VerifyConnection below verifies the chain; only the host name is not
 		tc.VerifyConnection = func(cs tls.ConnectionState) error {
 			if len(cs.PeerCertificates) == 0 {
 				return errors.New("kafka: broker sent no certificate")

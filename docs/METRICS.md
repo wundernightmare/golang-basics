@@ -63,9 +63,10 @@ Go only (a feature the Node client does not have):
 `http_client_bulkhead_in_flight{target}`,
 `http_client_bulkhead_rejected_total{target}` (and with them the outcomes
 `bulkhead_full` and `redirect`). Node only: the outcome `deadline_exceeded`
-(the caller's budget ran out before an answer). Go counts one request per
-**attempt**, Node one per **call** — the outcome of the last attempt, the
-duration of them all; the repeats are in `http_client_retries_total`.
+(the caller's budget ran out before an answer). Both count one request per
+logical **call** — the outcome of its last attempt and the duration of the
+whole call, retries and local waits included; the repeats are in
+`http_client_retries_total`.
 
 ## gRPC client — `libs/grpcx` (registered by the service that uses it)
 

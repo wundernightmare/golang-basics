@@ -3,6 +3,7 @@ package containers
 import (
 	"context"
 	"fmt"
+	"net"
 	"strconv"
 	"sync"
 	"testing"
@@ -163,6 +164,18 @@ func ProxyTo(tb testing.TB, name string, upstream testcontainers.Container, port
 	upstreamHost := mappedHostPort(tb, upstream, port)
 
 	return proxyOn(tb, name, spare.port(tb, name, upstreamHost), upstreamHost)
+}
+
+// ProxyToHostPort returns a proxy in front of a server listening on the host.
+// addr is its "host:port"; only the port reaches Toxiproxy's upstream, so the
+// listener must also accept connections through host.docker.internal.
+func ProxyToHostPort(tb testing.TB, name, addr string) *Proxy {
+	tb.Helper()
+
+	_, port, err := net.SplitHostPort(addr)
+	require.NoError(tb, err)
+
+	return proxyOn(tb, name, spare.port(tb, name, port), port)
 }
 
 // proxyOn creates (or finds) the proxy name listening on port inside the

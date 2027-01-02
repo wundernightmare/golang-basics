@@ -5,8 +5,8 @@
 #
 # Services must send all spans (head ratio 1.0). Each collector must receive a
 # whole trace; route replicas by traceID with the loadbalancing exporter.
-# Integration tests execute this file. Metrics use Prometheus and logs use
-# Vector/Loki, not OTLP.
+# Integration tests execute this file. Metrics use VictoriaMetrics and logs use
+# Fluent Bit/VictoriaLogs, not OTLP.
 
 receivers:
   otlp:
@@ -59,8 +59,8 @@ processors:
     send_batch_max_size: 2048
 
 exporters:
-  otlp/jaeger:
-    endpoint: ${env:OTEL_COLLECTOR_TRACES_ENDPOINT:-jaeger:4317}
+  otlp/victoria_traces:
+    endpoint: ${env:OTEL_COLLECTOR_TRACES_ENDPOINT:-victoria-traces:4317}
     tls:
       insecure: true
 
@@ -85,4 +85,4 @@ service:
     traces:
       receivers: [otlp]
       processors: [memory_limiter, tail_sampling, batch]
-      exporters: [otlp/jaeger]
+      exporters: [otlp/victoria_traces]

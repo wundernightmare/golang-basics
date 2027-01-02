@@ -17,10 +17,10 @@ set `TESTCONTAINERS_RYUK_DISABLED=true`.
 
 | Container | Image | Role |
 | --- | --- | --- |
-| jaeger | `jaegertracing/jaeger:2.21.0` | a real gRPC server: OTLP `TraceService/Export` (unary) on listeners for cleartext, TLS, TLS 1.3 only, a required client certificate and an expired certificate; `QueryService/FindTraces` (server-streaming, one message per trace); its own count of spans received |
+| local process | `grpc-go` | OTLP `TraceService/Export` (unary) on listeners for cleartext, TLS, TLS 1.3 only, a required client certificate and an expired certificate; `integration.test.TraceQuery/FindTraces` (server-streaming, one message per trace); its own count of spans received |
 | gateway | `caddy:2.10.2` | an HTTP/2 server that is *not* gRPC: what answers when an ingress or a load balancer stands where the service should be |
 | postgres | `postgres:18-alpine` (shared, `libs/testx/containers`) | a peer that does not speak HTTP/2 at all |
-| toxiproxy | `ghcr.io/shopify/toxiproxy:2.12.0` (shared) | cuts, resets, delays, throttles and black-holes the TCP connection in front of Jaeger |
+| toxiproxy | `ghcr.io/shopify/toxiproxy:2.12.0` (shared) | cuts, resets, delays, throttles and black-holes the TCP connection in front of the local gRPC server |
 
 **No container:** `embed_test.go` — `grpcx.Config` embedded in a service's
 config and loaded by `httpx.LoadYAML`. It is here because it needs
@@ -31,14 +31,14 @@ the run and points `SSL_CERT_FILE` at it before anything dials, so a target
 with no option at all — the library's default, TLS with the system roots — is
 what talks to the TLS listener.
 
-**Ground truth comes from the server.** `stored` reads, through Jaeger's query
-API on a separate connection, how many spans the server holds for the test's
-own service name. `arrived` reads the server's counter of spans received on
-one listener that a single test owns. The two differ on purpose: Jaeger folds
-byte-identical spans, so a request delivered twice is *received* twice and
-*kept* once — which is exactly what the retry test needs to tell apart.
+**Ground truth comes from the server.** `stored` reads, through the local
+query API on a separate connection, how many spans the server holds for the
+test's own service name. `arrived` reads the server's counter of spans received
+on one listener that a single test owns. The two differ on purpose: the fixture
+folds byte-identical spans, so a request delivered twice is *received* twice
+and *kept* once — which is exactly what the retry test needs to tell apart.
 
-**No generated code for Jaeger's API.** The export uses the OTLP stubs. The
+**No generated code for the query API.** The export uses the OTLP stubs. The
 query is called by method name with a pass-through codec: the request is four
 protobuf fields written with `protowire`, the answer is OTLP `TracesData`,
 which the suite has the type for.
@@ -60,8 +60,8 @@ which the suite has the type for.
   three pings with no data flowing: half a minute of test for a rule that is
   grpc-go's, not this library's. The README of `grpcx` says to agree
   `keepalive_time` with the server.
-- **Client-streaming and bidirectional calls against a real server.** Jaeger
-  has none; the unit layer covers them with an in-process server.
+- **Client-streaming and bidirectional calls against a real server.** The
+  fixture has none; the unit layer covers them with an in-process server.
 - **Packet loss as such**, for the reason given in the HTTP client's suite:
   Toxiproxy works on the TCP stream.
 - **The logic the unit layer owns**: which status the breaker counts, the

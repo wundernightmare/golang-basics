@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -58,6 +59,18 @@ func run(m *testing.M) int {
 
 		return 1
 	}
+
+	if err := startTraceBackend(certs); err != nil {
+		fmt.Fprintln(os.Stderr, "integration: start trace server:", err)
+
+		return 1
+	}
+
+	containers.OnTerminate("trace-backend", func(context.Context) error {
+		backend.close()
+
+		return nil
+	})
 
 	return containers.Main(m)
 }

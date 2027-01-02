@@ -26,7 +26,7 @@ type tlsCollector struct {
 func collectorWithMTLS(tb testing.TB) tlsCollector {
 	tb.Helper()
 
-	backend := jaeger(tb)
+	backend := victoriaTraces(tb)
 
 	return containers.Fixture(tb, "collector-mtls", func(ctx context.Context) (tlsCollector, testcontainers.Container, error) {
 		pki, err := containers.NewPKI()
@@ -45,7 +45,7 @@ receivers:
           key_file: /certs/server.key
           client_ca_file: /certs/ca.crt
 exporters:
-  otlp/jaeger:
+  otlp/victoria_traces:
     endpoint: host.docker.internal:%s
     tls:
       insecure: true
@@ -57,7 +57,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      exporters: [otlp/jaeger]
+      exporters: [otlp/victoria_traces]
 `, backend.OTLPPort)
 		file := func(path string, content []byte) testcontainers.ContainerFile {
 			return testcontainers.ContainerFile{Reader: bytes.NewReader(content), ContainerFilePath: path, FileMode: 0o644}
@@ -116,7 +116,7 @@ func TestExporterSendsItsClientCertificateToARealCollector(t *testing.T) {
 	require.NoError(t, tel.Shutdown(context.Background()))
 
 	require.Eventually(t, func() bool {
-		traces, err := stored(t.Context(), jaeger(t), name)
+		traces, err := stored(t.Context(), victoriaTraces(t), name)
 
 		return err == nil && traces[id] == 1
 	}, 5*time.Second, 50*time.Millisecond)

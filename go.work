@@ -5,7 +5,7 @@
 //   e2e                         — end-to-end suite: spawns the service binaries (go test -tags e2e)
 //   libs/contracts              — generated Go types of the TypeSpec contracts (api/): tasks HTTP API + Kafka events
 //   libs/grpcx                  — policy-per-target outbound gRPC connections (service config, CB, metrics, tracing)
-//   libs/grpcx/integration      — its integration suite: a real gRPC server (Jaeger), TLS, an HTTP gateway, Toxiproxy (_test only)
+//   libs/grpcx/integration      — its integration suite: a local OTLP/query gRPC server, TLS, an HTTP gateway, Toxiproxy (_test only)
 //   libs/httpx                  — shared HTTP server scaffolding (the example common lib)
 //   libs/resilience             — circuit breaker + retry budget shared by the outbound clients (HTTP, gRPC), Backoff and Jitter for the data libraries
 //   libs/resilient-http-client  — policy-per-target outbound HTTP client (rate limit, CB, retry…)
@@ -25,7 +25,7 @@
 //   libs/s3                     — shared S3 client (aws-sdk-go-v2): bounded calls, streaming uploads
 //   libs/s3/integration         — its integration suite: the client against RustFS, behind Toxiproxy (_test only)
 //   libs/otelx                  — shared OpenTelemetry tracing setup
-//   libs/otelx/integration      — its integration suite: the shipped collector config (tail sampling) in a real collector, in front of Jaeger (_test only)
+//   libs/otelx/integration      — its integration suite: the shipped collector config (tail sampling) in a real collector, in front of VictoriaTraces (_test only)
 //   libs/tiercache              — two-level cache: an L1 behind a store contract + an L2 (SWR, Pub/Sub invalidation)
 //   libs/tiercache/offheap      — its L1 store outside the Go heap (keeps fastcache out of tiercache's go.mod)
 //   libs/tiercache/onheap       — its L1 store on the Go heap (keeps freecache out of tiercache's go.mod)
