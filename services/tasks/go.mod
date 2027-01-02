@@ -24,23 +24,23 @@ require (
 	github.com/wundernightmare/golang-basics/libs/contracts v0.0.0
 	github.com/wundernightmare/golang-basics/libs/httpx v0.0.0
 	github.com/wundernightmare/golang-basics/libs/kafka v0.0.0
-	github.com/wundernightmare/golang-basics/libs/kafka-franz v0.0.0-00010101000000-000000000000
-	github.com/wundernightmare/golang-basics/libs/kafka-rdkafka v0.0.0-00010101000000-000000000000
-	github.com/wundernightmare/golang-basics/libs/otelx v0.0.0-00010101000000-000000000000
-	github.com/wundernightmare/golang-basics/libs/pgx v0.0.0-00010101000000-000000000000
-	github.com/wundernightmare/golang-basics/libs/resilience v0.0.0-00010101000000-000000000000
-	github.com/wundernightmare/golang-basics/libs/secret v0.0.0-00010101000000-000000000000
+	github.com/wundernightmare/golang-basics/libs/kafka-franz v0.0.0-20270102100222-36491a1b801a
+	github.com/wundernightmare/golang-basics/libs/kafka-rdkafka v0.0.0-20270102100222-36491a1b801a
+	github.com/wundernightmare/golang-basics/libs/otelx v0.0.0-20270102100222-36491a1b801a
+	github.com/wundernightmare/golang-basics/libs/pgx v0.0.0-20270102100222-36491a1b801a
+	github.com/wundernightmare/golang-basics/libs/resilience v0.0.0-20270102100222-36491a1b801a
+	github.com/wundernightmare/golang-basics/libs/secret v0.0.0-20270102100222-36491a1b801a
 	github.com/wundernightmare/golang-basics/libs/testx v0.0.0
 	github.com/wundernightmare/golang-basics/libs/testx/containers v0.0.0
 	github.com/wundernightmare/golang-basics/libs/testx/contract v0.0.0
-	github.com/wundernightmare/golang-basics/libs/valkey v0.0.0-00010101000000-000000000000
+	github.com/wundernightmare/golang-basics/libs/valkey v0.0.0-20270102100222-36491a1b801a
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
 )
 
 require (
 	dario.cat/mergo v1.0.2 // indirect
-	github.com/Azure/go-ansiterm v0.0.0-20261006220739-8c912ac31dd4 // indirect
+	github.com/Azure/go-ansiterm v0.0.0-20261013165250-51075c6ea6bc // indirect
 	github.com/Microsoft/go-winio v0.6.4 // indirect
 	github.com/Shopify/toxiproxy/v2 v2.13.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
@@ -71,7 +71,7 @@ require (
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.4 // indirect
 	github.com/klauspost/compress v1.21.0 // indirect
-	github.com/lufia/plan9stats v0.0.0-20260802145828-341c2f0c90b5 // indirect
+	github.com/lufia/plan9stats v0.0.0-20261101121723-be84dd9509a0 // indirect
 	github.com/magiconair/properties v1.19.0 // indirect
 	github.com/mdelapenya/tlscert v0.2.0 // indirect
 	github.com/moby/docker-image-spec v1.3.1 // indirect
@@ -86,7 +86,7 @@ require (
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/opencontainers/image-spec v1.1.1 // indirect
-	github.com/pandatix/go-abnf v0.5.5 // indirect
+	github.com/pandatix/go-abnf v0.6.0 // indirect
 	github.com/pierrec/lz4/v4 v4.2.0 // indirect
 	github.com/power-devops/perfstat v0.0.0-20260916203055-22a1a467d9f0 // indirect
 	github.com/prometheus/client_model v0.6.3 // indirect
@@ -125,8 +125,8 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
-	google.golang.org/genproto/googleapis/api v0.0.0-20261214173527-5f09e1c32006 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb // indirect
+	google.golang.org/genproto/googleapis/api v0.0.0-20261221170044-6871568f69e5 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261221170044-6871568f69e5 // indirect
 	google.golang.org/grpc v1.86.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	software.sslmate.com/src/go-pkcs12 v0.8.0 // indirect
