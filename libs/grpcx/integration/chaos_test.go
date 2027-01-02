@@ -335,10 +335,10 @@ func TestChaos_IdleConnectionKilled(t *testing.T) {
 	require.NoError(t, export(t.Context(), t, conn, 1, "idle"))
 
 	proxy.Down() // closes the connection
-	proxy.Up()
-
 	require.Eventually(t, func() bool { return conn.GetState() != connectivity.Ready }, 5*time.Second, 10*time.Millisecond,
 		"the channel noticed its connection is gone")
+
+	proxy.Up()
 
 	require.NoError(t, export(t.Context(), t, conn, 1, "idle"), "one call, no retries: the caller never saw the dead connection")
 	assert.InDelta(t, 0, calls(t, client, "unavailable"), 0)
