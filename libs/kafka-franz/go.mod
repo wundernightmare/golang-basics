@@ -7,7 +7,7 @@ require (
 	github.com/twmb/franz-go v1.22.5
 	github.com/twmb/franz-go/pkg/kmsg v1.15.3
 	github.com/wundernightmare/golang-basics/libs/kafka v0.0.0
-	github.com/wundernightmare/golang-basics/libs/secret v0.0.0-00010101000000-000000000000
+	github.com/wundernightmare/golang-basics/libs/secret v0.0.0-20270102100222-36491a1b801a
 	go.uber.org/goleak v1.3.0
 )
 
@@ -19,14 +19,14 @@ require (
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
-	github.com/pandatix/go-abnf v0.5.5 // indirect
+	github.com/pandatix/go-abnf v0.6.0 // indirect
 	github.com/pierrec/lz4/v4 v4.2.0 // indirect
 	github.com/prometheus/client_golang v1.25.0 // indirect
 	github.com/prometheus/client_model v0.6.3 // indirect
 	github.com/prometheus/common v0.75.0 // indirect
 	github.com/prometheus/procfs v0.23.0 // indirect
 	github.com/wundernightmare/golang-basics/libs/httpx v0.0.0 // indirect
-	github.com/wundernightmare/golang-basics/libs/resilience v0.0.0-00010101000000-000000000000 // indirect
+	github.com/wundernightmare/golang-basics/libs/resilience v0.0.0-20270102100222-36491a1b801a // indirect
 	go.opentelemetry.io/auto/sdk v1.2.2 // indirect
 	go.opentelemetry.io/otel v1.48.0 // indirect
 	go.opentelemetry.io/otel/log v1.48.0 // indirect
