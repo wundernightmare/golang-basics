@@ -11,7 +11,7 @@ replace github.com/wundernightmare/golang-basics/libs/testx => ../../testx
 replace github.com/wundernightmare/golang-basics/libs/testx/containers => ../../testx/containers
 
 require (
-	github.com/jackc/pgx/v5 v5.13.0
+	github.com/jackc/pgx/v5 v5.14.0
 	github.com/moby/moby/api v1.57.1
 	github.com/prometheus/client_golang v1.25.0
 	github.com/stretchr/testify v1.12.1
