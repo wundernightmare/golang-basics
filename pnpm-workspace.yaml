@@ -26,7 +26,11 @@ trustPolicy: no-downgrade
 # The escape hatch when a release is needed before the window closes is a
 # time-boxed `minimumReleaseAgeExclude:` list with the reason and a
 # `Remove after YYYY-MM-DD` line — scripts/check-waivers.sh (`just sec`, CI
-# sast) fails once that date has passed. None is needed today.
+# sast) fails once that date has passed.
+minimumReleaseAgeExclude:
+  # Security floor for the node-tar advisories; released 2026-12-27,
+  # clears the window on 2027-01-03. Remove after 2027-01-04.
+  - 'tar@8.2.2'
 
 # Transitive CVEs pinned out. Floors as caret ranges: `pnpm update` still moves
 # them inside the major, and the release-age window still applies. Drop an
@@ -35,10 +39,11 @@ overrides:
   fast-uri: ^3.1.9                # GHSA-w74x / wjr9 / 333x / xhq7 via ajv → @typespec/compiler, @scalar/openapi-parser
   zod: ^4.6.6                     # GHSA-mrhx-c7xc-m3w5 via @scalar/types
   '@scalar/json-magic>undici': ^7.30.1 # GHSA-xjj6 / 4qv8 / f72v via @scalar/json-magic
+  tar: ^8.2.2                       # GHSA-h4px-73qx-fmc4 via @typespec/compiler
 
 catalog:
-  "@typespec/compiler": 1.18.0
-  "@typespec/http": 1.18.0
-  "@typespec/openapi": 1.18.0
-  "@typespec/openapi3": 1.18.0
-  "@typespec/json-schema": 1.18.0
+  "@typespec/compiler": 1.19.0
+  "@typespec/http": 1.19.0
+  "@typespec/openapi": 1.19.0
+  "@typespec/openapi3": 1.19.0
+  "@typespec/json-schema": 1.19.0

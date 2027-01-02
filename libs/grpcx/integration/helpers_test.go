@@ -8,9 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +36,7 @@ const api = "api"
 // Full names of the methods the suite calls.
 const (
 	exportMethod     = "/opentelemetry.proto.collector.trace.v1.TraceService/Export"
-	findTracesMethod = "/jaeger.api_v3.QueryService/FindTraces"
+	findTracesMethod = "/integration.test.TraceQuery/FindTraces"
 )
 
 // policy is DefaultTarget(api, addr) with short retry delays, then mut. TLS
@@ -166,42 +163,15 @@ func export(ctx context.Context, tb testing.TB, conn *grpc.ClientConn, n int, se
 	return err
 }
 
-var arrivedLine = regexp.MustCompile(`(?m)^otelcol_receiver_accepted_spans\{receiver="otlp/counted"[^}]*\} (\d+)$`)
-
-// arrived is the server's own count of the spans that came in through the
-// "counted" listener, read from its metrics endpoint: how many times a
-// request arrived, whatever the store then made of it. Only the test that
-// owns that listener may rely on it.
+// arrived is the server's own count of spans accepted through the counted
+// listener, repeated deliveries included. Only its owning test may rely on it.
 func arrived(tb testing.TB) int {
 	tb.Helper()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+jaeger(tb).Metrics+"/metrics", http.NoBody)
-	require.NoError(tb, err)
-
-	resp, err := http.DefaultClient.Do(req)
-	require.NoError(tb, err)
-
-	defer func() { _ = resp.Body.Close() }()
-
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(tb, err)
-
-	m := arrivedLine.FindSubmatch(body)
-	if m == nil {
-		return 0 // the series appears with the first span
-	}
-
-	n, err := strconv.Atoi(string(m[1]))
-	require.NoError(tb, err)
-
-	return n
+	return int(backend.accepted.Load())
 }
 
-// rawCodec passes message bytes through untouched. The suite calls Jaeger's
-// query API without its generated code: a request is a few protobuf fields
+// rawCodec passes message bytes through untouched. The suite calls the local
+// query API without generated code: a request is a few protobuf fields
 // written by hand, an answer is an OTLP TracesData the suite does have the
 // type for.
 type rawCodec struct{}
@@ -234,7 +204,7 @@ func (rawCodec) Unmarshal(data mem.BufferSlice, v any) error {
 	return nil
 }
 
-// findTraces opens jaeger.api_v3.QueryService/FindTraces for every trace of
+// findTraces opens integration.test.TraceQuery/FindTraces for every trace of
 // service: a server-streaming call, one message per trace.
 //
 //	FindTracesRequest{ query = 1: TraceQueryParameters{
@@ -294,7 +264,7 @@ func next(stream grpc.ClientStream) (int, error) {
 func seed(tb testing.TB, traces, spansEach int) string {
 	tb.Helper()
 
-	_, conn := dial(tb, policy(jaeger(tb).Plain, cleartext))
+	_, conn := dial(tb, policy(traceServer(tb).Plain, cleartext))
 	service := testx.Unique("svc")
 
 	for range traces {
@@ -307,12 +277,12 @@ func seed(tb testing.TB, traces, spansEach int) string {
 
 // stored is how many spans the server holds for service, read through its
 // query API on a direct connection: the ground truth of what the server kept.
-// Jaeger folds spans that are identical to the last byte, so the very same
+// The fixture folds spans that are identical to the last byte, so the very same
 // batch delivered twice is still one batch here — see [arrived] for arrivals.
 func stored(tb testing.TB, service string) int {
 	tb.Helper()
 
-	_, conn := dial(tb, policy(jaeger(tb).Query, cleartext, timeout(20*time.Second)))
+	_, conn := dial(tb, policy(traceServer(tb).Query, cleartext, timeout(20*time.Second)))
 
 	stream, err := findTraces(context.Background(), tb, conn, service)
 	require.NoError(tb, err)

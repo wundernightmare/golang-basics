@@ -1,7 +1,7 @@
 # otelx / integration
 
 Integration tests follow spans through the SDK, OTLP, the shipped collector
-configuration, and Jaeger. Additional cases cover mTLS and export timeouts.
+configuration, and VictoriaTraces. Additional cases cover mTLS and export timeouts.
 This separate module keeps test dependencies out of `otelx`.
 
 ```sh
@@ -21,22 +21,22 @@ About 20 seconds. Skipped under `-short` and without Docker; **failed** when
 | collector (baseline 0) | `otel/opentelemetry-collector-contrib:0.162.0` — the image `docker/observability.yml` runs | the shipped configuration with `OTEL_TAIL_SAMPLING_PERCENTAGE=0`: the verdict on a plain trace is "dropped", not a matter of chance |
 | collector (baseline 100) | same | the same configuration with the share at 100, to show the knob reaches the policy |
 | collector (mTLS) | same | a receiver with a generated server certificate and a required client certificate |
-| jaeger | `jaegertracing/jaeger:2.21.0` | the trace store behind all collectors; its query API is the ground truth |
+| victoria-traces | `victoriametrics/victoria-traces:v0.13.0` | the trace store behind all collectors; its Jaeger-compatible query API is the ground truth |
 
 Only three things differ from the local stack, all through the environment
 variables the configuration file reads: the baseline share, the decision wait
 (`OTEL_TAIL_DECISION_WAIT=1s` instead of 10s — the suite's traces arrive in
 one batch) and where the collector exports to
-(`OTEL_COLLECTOR_TRACES_ENDPOINT`, Jaeger's host-mapped port, so no container
-network is needed). The slow threshold is the shipped default.
+(`OTEL_COLLECTOR_TRACES_ENDPOINT`, VictoriaTraces' host-mapped port, so no
+container network is needed). The slow threshold is the shipped default.
 
 **The configuration file is validated by starting.** A collector that exits
 instead of becoming healthy has refused the file; the fixture turns that into
 a failure of every test, with the collector's log — never into a skip.
 
-**Ground truth comes from the store.** `stored` asks Jaeger
-(`/api/v3/traces`) which trace ids it holds for the test's own service name
-(`testx.Unique`) and how many spans each has.
+**Ground truth comes from the store.** `stored` asks VictoriaTraces
+(`/select/jaeger/api/traces`) which trace ids it holds for the test's own
+service name (`testx.Unique`) and how many spans each has.
 
 **Absence is proven by a sentinel, not by a sleep.** To assert that a trace
 was dropped the test sends, after it, a trace the collector certainly keeps,
@@ -54,7 +54,7 @@ are 800 ms apart; nothing sleeps.
 | `TestTailSamplingBaselineShareIsConfigurable` | baseline 100: every fast successful trace is kept |
 | `TestHeadSamplingDecidesWhatTailSamplingSees` | the documented rule: with head sampling off in the service, error traces never reach the collector, while the same trace from a service sampling at 1.0 does |
 | `TestCollectorImageIsTheShippedOne` | the image the suite runs is the one in `docker/observability.yml` |
-| `TestExporterSendsItsClientCertificateToARealCollector` | the client key pair passes a real mTLS handshake and the span reaches Jaeger |
+| `TestExporterSendsItsClientCertificateToARealCollector` | the client key pair passes a real mTLS handshake and the span reaches VictoriaTraces |
 | `TestExporterTimeoutBoundsARealExport` | a black-holed response ends at `ExportTimeout`, not at the five-second shutdown budget |
 
 ## What it does not cover

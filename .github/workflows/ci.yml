@@ -67,7 +67,7 @@ jobs:
         run: |
           scripts/mise-pins.sh | tee -a "$GITHUB_OUTPUT"
           # "temurin-25" → "25" for setup-java.
-          echo "JAVA_MAJOR=$(scripts/mise-pins.sh | sed -n 's/^JAVA_VERSION=[a-z]*-//p')" >> "$GITHUB_OUTPUT"
+          echo "JAVA_MAJOR=$(scripts/mise-pins.sh | sed -n 's/^JAVA_VERSION=[a-z]*-\([0-9]*\).*/\1/p')" >> "$GITHUB_OUTPUT"
       - id: mods
         run: |
           json() { jq -Rsc 'split("\n") | map(select(length > 0))'; }

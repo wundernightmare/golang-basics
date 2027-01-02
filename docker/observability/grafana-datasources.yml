@@ -1,7 +1,5 @@
-# Grafana datasources — metrics, traces, logs, cross-linked:
-#   Jaeger span  → "Logs for this span": Loki query by service + trace_id
-#   Loki line    → the trace_id field is a link into Jaeger
-# All three are reachable by container name on the deps network.
+# Grafana is the single UI for metrics, traces and logs. VictoriaTraces exposes
+# the Jaeger query API; only the datasource protocol is named "jaeger".
 
 apiVersion: 1
 
@@ -13,48 +11,47 @@ datasources:
     url: http://victoriametrics:8428
     isDefault: true
     editable: false
-    # Exemplars (trace_id on http_request_duration_seconds) are exposed by the
-    # services but not stored by VictoriaMetrics single-node, so nothing here
-    # asks for them. On a Prometheus backend (--enable-feature=exemplar-storage)
-    # this links each exemplar dot to its trace; then set "exemplar": true on
-    # the latency panels' targets:
-    # jsonData:
-    #   exemplarTraceIdDestinations:
-    #     - name: trace_id
-    #       datasourceUid: jaeger
+    jsonData: {timeInterval: 10s, httpMethod: POST}
+    # Exemplars are exposed by the services but not stored by VictoriaMetrics
+    # single-node. On a backend that stores them, link trace_id to victoriatraces.
 
-  - name: Jaeger
-    uid: jaeger
+  - name: VictoriaTraces
+    uid: victoriatraces
     type: jaeger
     access: proxy
-    url: http://jaeger:16686
+    url: http://victoria-traces:10428/select/jaeger
     editable: false
     jsonData:
       tracesToLogsV2:
-        datasourceUid: loki
+        datasourceUid: victorialogs
         spanStartTimeShift: "-5m"
         spanEndTimeShift: "5m"
-        filterByTraceID: false
-        filterBySpanID: false
         customQuery: true
-        query: '{service="${__span.tags.service.name}"} |= "${__trace.traceId}"'
+        query: 'trace.id:="$${__trace.traceId}"'
       tracesToMetrics:
         datasourceUid: prometheus
         queries:
           - name: "Request rate"
-            query: 'sum(rate(http_requests_total{service="${__span.tags.service.name}"}[5m]))'
+            query: 'sum(rate(http_requests_total{service="${__span.tags.service.name}"}[$__rate_interval]))'
 
-  - name: Loki
-    uid: loki
-    type: loki
+  - name: VictoriaLogs
+    uid: victorialogs
+    type: victoriametrics-logs-datasource
     access: proxy
-    url: http://loki:3100
+    url: http://victoria-logs:9428
     editable: false
     jsonData:
+      logLevelRules:
+        - {field: log.level, operator: caseInsensitiveEquals, value: fatal, level: critical, enabled: true}
+        - {field: log.level, operator: caseInsensitiveEquals, value: error, level: error, enabled: true}
+        - {field: log.level, operator: caseInsensitiveEquals, value: warn, level: warning, enabled: true}
+        - {field: log.level, operator: caseInsensitiveEquals, value: info, level: info, enabled: true}
+        - {field: log.level, operator: caseInsensitiveEquals, value: debug, level: debug, enabled: true}
+        - {field: log.level, operator: caseInsensitiveEquals, value: trace, level: trace, enabled: true}
       derivedFields:
-        - name: trace_id
-          matcherType: regex
-          matcherRegex: '"trace_id":"(\w+)"'
+        - name: trace.id
+          matcherType: label
+          matcherRegex: trace.id
           url: "$${__value.raw}"
-          urlDisplayLabel: "Trace"
-          datasourceUid: jaeger
+          urlDisplayLabel: View trace
+          datasourceUid: victoriatraces

@@ -199,8 +199,8 @@ fallback policy.
 ## Metrics
 
 ```
-http_client_requests_total{target,method,outcome}      one per attempt
-http_client_request_duration_seconds{target,method}    attempts that reached the network
+http_client_requests_total{target,method,outcome}      one per logical call, final outcome
+http_client_request_duration_seconds{target,method}    whole logical call, retries and local waits included
 http_client_retries_total{target}
 http_client_retry_budget_exhausted_total{target}
 http_client_circuit_breaker_state{target}              0 closed, 1 open, 2 half-open

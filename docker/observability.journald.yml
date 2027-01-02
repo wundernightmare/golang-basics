@@ -1,0 +1,12 @@
+# Override for rootless Podman and the journald logging driver: Fluent Bit
+# reads journal entries instead of /var/lib/docker/containers.
+
+services:
+  fluent-bit:
+    volumes: !override
+      - /var/log/journal:/var/log/journal:ro
+      - fluent-bit-state:/fluent-bit/state
+      - ./observability/fluent-bit/fluent-bit-journald.conf:/fluent-bit/etc/fluent-bit.conf:ro,z
+      - ./observability/fluent-bit/output.conf:/fluent-bit/etc/output.conf:ro,z
+      - ./observability/fluent-bit/parsers.conf:/fluent-bit/etc/parsers.conf:ro,z
+      - ./observability/fluent-bit/records.lua:/fluent-bit/etc/records.lua:ro,z

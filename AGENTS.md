@@ -26,7 +26,7 @@ README; this file is only the high-signal, easy-to-miss bits.
   stdlib security fixes reach the binaries. golangci-lint has to be built
   against a stdlib at least as new as the module target, or it panics with
   "file requires newer Go version" and CI goes red. The pinned golangci-lint
-  2.15.0 is built with go1.27.0, so raise a directive only after the linter.
+  2.16.0 is built with go1.27.0, so raise a directive only after the linter.
 
 ## Lint & format
 

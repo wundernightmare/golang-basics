@@ -8,8 +8,8 @@ import (
 
 // metrics are the client's Prometheus instruments:
 //
-//	http_client_requests_total{target,method,outcome}        one per attempt
-//	http_client_request_duration_seconds{target,method}      attempts that reached the network
+//	http_client_requests_total{target,method,outcome}        one per logical call, retries included
+//	http_client_request_duration_seconds{target,method}      whole logical call, retries included
 //	http_client_retries_total{target}
 //	http_client_retry_budget_exhausted_total{target}
 //	http_client_circuit_breaker_state{target}                0 closed, 1 open, 2 half-open
@@ -33,11 +33,11 @@ func newMetrics(reg prometheus.Registerer) (*metrics, error) {
 	instruments := &metrics{
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "http_client_requests_total",
-			Help: "Outbound HTTP attempts by target, method and outcome.",
+			Help: "Outbound HTTP logical calls by target, method and final outcome.",
 		}, []string{"target", "method", "outcome"}),
 		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "http_client_request_duration_seconds",
-			Help:    "Duration of outbound HTTP attempts that reached the network, until response headers.",
+			Help:    "Duration of outbound HTTP logical calls, retries and local waits included.",
 			Buckets: []float64{.001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10},
 		}, []string{"target", "method"}),
 		retries: prometheus.NewCounterVec(prometheus.CounterOpts{

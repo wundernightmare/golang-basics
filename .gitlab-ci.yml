@@ -196,7 +196,7 @@ versions:
   script:
     - sh scripts/mise-pins.sh | tee versions.env
     # "temurin-25" → "25" for the eclipse-temurin image tag.
-    - echo "JAVA_MAJOR=$(sed -n 's/^JAVA_VERSION=[a-z]*-//p' versions.env)" | tee -a versions.env
+    - echo "JAVA_MAJOR=$(sed -n 's/^JAVA_VERSION=[a-z]*-\([0-9]*\).*/\1/p' versions.env)" | tee -a versions.env
   artifacts:
     reports:
       dotenv: versions.env
